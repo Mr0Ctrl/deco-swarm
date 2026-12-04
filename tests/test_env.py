@@ -6,7 +6,7 @@ import numpy as np
 
 from src.configs import compile_arena, load_all
 from src.envs import CTFEnv
-from src.sim.state import BLUE, CARRIED
+from src.sim.state import BLUE, CARRIED, RED, STRAY
 
 CONFIGS = Path(__file__).resolve().parents[1] / "configs"
 CFG = load_all(CONFIGS)
@@ -22,7 +22,7 @@ def random_actions(key):
 
 def test_shapes():
     obs, state = ENV.reset(jax.random.key(0))
-    assert obs.shape == (N, ENV.obs_size) == (N, 1010)
+    assert obs.shape == (N, ENV.obs_size) == (N, 909)
     obs, state, reward, term, trunc, info = ENV.step(jax.random.key(1), state, NOOP)
     assert obs.shape == (N, ENV.obs_size) and reward.shape == (N,)
     assert term.shape == () and trunc.shape == ()
@@ -52,23 +52,44 @@ def test_symmetric_start_gives_identical_obs():
     np.testing.assert_allclose(obs[1], obs[3], atol=1e-4)
 
 
-def test_time_limit_terminates_and_resets():
+def test_time_limit_truncates_and_resets():
     _, state = ENV.reset(jax.random.key(0))
     state = state._replace(step=jnp.array(CFG.environment.episode.max_steps - 1),
                            score=jnp.array([2, 1]))
-    _, new_state, reward, term, _, info = ENV.step(jax.random.key(1), state, NOOP)
-    assert bool(term)
+    _, new_state, reward, term, trunc, info = ENV.step(jax.random.key(1), state, NOOP)
+    assert bool(trunc) and not bool(term)                      # B5: time limit -> truncated
     assert int(new_state.step) == 0 and new_state.score.tolist() == [0, 0]
     assert info["score"].tolist() == [2, 1]
     assert float(reward[0]) > 0 > float(reward[2])             # red won
 
 
-def test_capture_reward_is_zero_sum():
+def red_carrier_at_home_base(score):
     _, state = ENV.reset(jax.random.key(0))
     pos = state.pos.at[0].set(ARENA.base[0, :2] + jnp.array([0.5, 0.0]))   # red_0 in red base
-    state = state._replace(pos=pos,
-                           flag_state=state.flag_state.at[BLUE].set(CARRIED),
-                           flag_carrier=state.flag_carrier.at[BLUE].set(0))
+    return state._replace(pos=pos, score=jnp.array(score),
+                          flag_state=state.flag_state.at[BLUE].set(CARRIED),
+                          flag_carrier=state.flag_carrier.at[BLUE].set(0))
+
+
+def test_score_limit_terminates_and_resets():
+    limit = CFG.environment.episode.score_limit
+    state = red_carrier_at_home_base([limit - 1, 0])
+    _, new_state, reward, term, trunc, info = ENV.step(jax.random.key(1), state, NOOP)
+    assert bool(term) and not bool(trunc)                      # B4/B5: score limit -> terminated
+    assert info["score"].tolist() == [limit, 0]
+    assert new_state.score.tolist() == [0, 0] and int(new_state.step) == 0
+    rw = CFG.environment.rewards
+    np.testing.assert_allclose(reward[0], rw.capture_reward + rw.win_reward, rtol=1e-6)
+    np.testing.assert_allclose(reward[2], -rw.capture_reward - rw.win_reward, rtol=1e-6)
+
+
+def test_no_end_before_limits():
+    _, state, _, term, trunc, _ = ENV.step(jax.random.key(1), red_carrier_at_home_base([0, 0]), NOOP)
+    assert not bool(term) and not bool(trunc) and state.score.tolist() == [1, 0]
+
+
+def test_capture_reward_is_zero_sum():
+    state = red_carrier_at_home_base([0, 0])
     _, new_state, reward, term, _, info = ENV.step(jax.random.key(1), state, NOOP)
     assert info["score"].tolist() == [1, 0]
     assert bool(info["events"].captured[0])
@@ -90,5 +111,29 @@ def test_prev_action_is_stored_and_observed():
     act = NOOP.at[0].set(jnp.array([1, 2, 1, 1]))                 # forward, right, left turn, fire
     obs, state, *_ = ENV.step(jax.random.key(1), state, act)
     assert state.prev_action[0].tolist() == [1, 2, 1, 1]
-    np.testing.assert_allclose(obs[0, -4:], [1.0, -1.0, 1.0, 1.0])
-    np.testing.assert_allclose(obs[1, -4:], [0.0, 0.0, 0.0, 0.0])
+    np.testing.assert_allclose(obs[0, -9:-5], [1.0, -1.0, 1.0, 1.0])  # self state starts with it
+    np.testing.assert_allclose(obs[1, -9:-5], [0.0, 0.0, 0.0, 0.0])
+
+
+def test_self_state_fields():
+    # main's ego scalars: [prev action (4), carrying, own flag home, enemy flag home, in own base, cooldown]
+    _, state = ENV.reset(jax.random.key(0))
+    pos = state.pos.at[0].set(ARENA.base[0, :2] + jnp.array([0.5, 0.0]))   # red_0 in red base
+    state = state._replace(pos=pos,
+                           flag_state=state.flag_state.at[BLUE].set(CARRIED).at[RED].set(STRAY),
+                           flag_carrier=state.flag_carrier.at[BLUE].set(0),
+                           tag_cooldown=state.tag_cooldown.at[0].set(CFG.agent.tagger.cooldown_s / 2))
+    selfs = ENV.get_obs(state)[:, -5:]
+    np.testing.assert_allclose(selfs[0], [1.0, 0.0, 0.0, 1.0, 0.5])    # red_0
+    np.testing.assert_allclose(selfs[2], [0.0, 0.0, 0.0, 0.0, 0.0])    # blue_0: own flag carried away
+
+
+def test_wall_contact_costs_collision_penalty():
+    _, state = ENV.reset(jax.random.key(0))
+    state = state._replace(pos=state.pos.at[0].set(jnp.array([0.6, 30.0])),
+                           heading_deg=state.heading_deg.at[0].set(180.0))  # facing the left wall
+    act = NOOP.at[0, 0].set(1)                                    # forward, into the wall
+    _, _, reward, _, _, info = ENV.step(jax.random.key(1), state, act)
+    assert info["events"].collided.tolist() == [True, False, False, False]
+    np.testing.assert_allclose(reward[0], CFG.environment.rewards.collision_penalty, rtol=1e-6)
+    np.testing.assert_allclose(reward[1:], 0.0)

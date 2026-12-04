@@ -163,3 +163,13 @@ def test_random_play_with_laser_stays_finite():
         actions = jax.random.randint(k1, (32, 4, 4), 0, dims)
         obs, state, reward, *_ = step(jax.random.split(k2, 32), state, actions)
     assert bool(jnp.all(jnp.isfinite(obs))) and bool(jnp.all(jnp.isfinite(reward)))
+
+
+def test_tag_rewards():
+    rw = CFG.environment.rewards
+    state = scene(a0=[20.0, 20.0], a2=[26.0, 20.0])
+    state = state._replace(flag_state=state.flag_state.at[BLUE].set(CARRIED),
+                           flag_carrier=state.flag_carrier.at[BLUE].set(0))
+    _, _, reward, *_ = STEP(jax.random.key(1), state, fire(2))           # blue_0 tags the carrier
+    np.testing.assert_allclose(reward[2], rw.tag_reward + rw.carrier_tag_bonus, rtol=1e-6)
+    np.testing.assert_allclose(np.asarray(reward)[[0, 1, 3]], 0.0)      # being tagged costs nothing extra

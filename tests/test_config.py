@@ -25,7 +25,7 @@ def edit(cfg_dir, name, fn):
 def test_real_configs_load():
     cfg = load_all(REAL)
     assert cfg.agent.body.radius_m == 0.5
-    assert cfg.environment.episode.score_limit is None
+    assert cfg.environment.episode.score_limit == 3
 
 
 def test_frozen():
@@ -57,6 +57,7 @@ def test_null_required(cfg_dir):
 
 
 def test_null_optional(cfg_dir):
+    edit(cfg_dir, "environment", lambda d: d["episode"].update(score_limit=None))
     assert load_all(cfg_dir).environment.episode.score_limit is None
 
 

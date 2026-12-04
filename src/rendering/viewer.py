@@ -2,7 +2,7 @@ import jax
 import numpy as np
 import pygame
 
-from src.sim.raycast import ALLY, ENEMY, NONE, OPP, OWN, WALL, cast_rays
+from src.sim.raycast import ALLY, ENEMY, NONE, OPP, OWN, WALL, cast_rays, flag_visibility
 from src.sim.state import CARRIED, STRAY, carrying_mask
 
 BG = (25, 25, 30)
@@ -44,10 +44,9 @@ class Viewer:
 
     def _cast(self, state):
         env = self.env
-        carrying = carrying_mask(state.flag_state, state.flag_carrier, env.num_agents)
-        return cast_rays(state.pos, state.heading_deg, state.alive, carrying, env.team, state.flag_pos,
-                         state.flag_state != CARRIED, env.arena, env.cfg.agent.body.radius_m,
-                         env.cfg.agent.perception)
+        seen = flag_visibility(state.flag_state, state.flag_carrier, env.num_agents)
+        return cast_rays(state.pos, state.heading_deg, state.alive, env.team, state.flag_pos,
+                         seen, env.arena, env.cfg.agent.body.radius_m, env.cfg.agent.perception)
 
     # ---- drawing ----
     def draw(self, state, selected=0, show_rays=True):
