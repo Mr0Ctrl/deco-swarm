@@ -4,12 +4,12 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
-from deco_swarm.config import compile_arena, load_all
-from deco_swarm.envs import CTFEnv
+from src.configs import compile_arena, load_all
+from src.envs import CTFEnv
 
 CONFIGS = Path(__file__).resolve().parents[1] / "configs"
 CFG = load_all(CONFIGS)
-ENV = CTFEnv(CFG, compile_arena(CONFIGS / "arenas" / "ctf_pillars.yaml", CFG.simulation.physics))
+ENV = CTFEnv(CFG, compile_arena(CONFIGS / "maps" / "ctf_pillars.yaml", CFG.simulation.physics))
 B, T = 8, 200
 
 

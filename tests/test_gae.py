@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
 
-from deco_swarm.training.gae import compute_gae
+from src.training.gae import compute_gae
 
 T, B = 16, 3
 GAMMA, LAM = 0.99, 0.95

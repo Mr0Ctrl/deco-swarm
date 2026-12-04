@@ -18,5 +18,12 @@ dev = ["pytest"]
 requires = ["uv_build>=0.13.10,<0.14"]
 build-backend = "uv_build"
 
+[tool.uv.build-backend]
+# Package layout follows main (D1): the importable package is `src` itself,
+# so imports read `from src.sim import ...`.
+module-name = "src"
+module-root = ""
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["."]

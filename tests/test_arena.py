@@ -5,7 +5,7 @@ import numpy as np
 import pytest
 import yaml
 
-from deco_swarm.config import ConfigError, compile_arena, load_all, stack_arenas
+from src.configs import ConfigError, compile_arena, load_all, stack_arenas
 
 CONFIGS = Path(__file__).resolve().parents[1] / "configs"
 PHYS = load_all(CONFIGS).simulation.physics
@@ -69,11 +69,11 @@ def test_asymmetric_box_fails(tmp_path):
 
 @pytest.mark.parametrize("name", ["ctf_open", "ctf_pillars"])
 def test_real_maps(name):
-    compile_arena(CONFIGS / "arenas" / f"{name}.yaml", PHYS)
+    compile_arena(CONFIGS / "maps" / f"{name}.yaml", PHYS)
 
 
 def test_stack_two_maps():
-    arenas = [compile_arena(CONFIGS / "arenas" / f"{n}.yaml", PHYS)
+    arenas = [compile_arena(CONFIGS / "maps" / f"{n}.yaml", PHYS)
               for n in ("ctf_open", "ctf_pillars")]
     s = stack_arenas(arenas)
     assert s.segments.shape == (2, PHYS.max_segments, 4)

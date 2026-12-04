@@ -4,13 +4,13 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
-from deco_swarm.config import compile_arena, load_all
-from deco_swarm.envs import CTFEnv
-from deco_swarm.sim.state import BLUE, CARRIED
+from src.configs import compile_arena, load_all
+from src.envs import CTFEnv
+from src.sim.state import BLUE, CARRIED
 
 CONFIGS = Path(__file__).resolve().parents[1] / "configs"
 CFG = load_all(CONFIGS)
-ARENA = compile_arena(CONFIGS / "arenas" / "ctf_pillars.yaml", CFG.simulation.physics)
+ARENA = compile_arena(CONFIGS / "maps" / "ctf_pillars.yaml", CFG.simulation.physics)
 ENV = CTFEnv(CFG, ARENA)
 N = ENV.num_agents
 NOOP = jnp.zeros((N, 4), jnp.int32)

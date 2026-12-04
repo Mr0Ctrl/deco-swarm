@@ -11,9 +11,9 @@ import jax.numpy as jnp
 import numpy as np
 import pygame
 
-from deco_swarm.config import compile_arena, load_all
-from deco_swarm.envs import CTFEnv
-from deco_swarm.rendering.viewer import Viewer
+from src.configs import compile_arena, load_all
+from src.envs import CTFEnv
+from src.rendering.viewer import Viewer
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -36,7 +36,7 @@ def main():
     args = ap.parse_args()
 
     cfg = load_all(ROOT / "configs")
-    arena = compile_arena(ROOT / "configs" / "arenas" / f"{args.map}.yaml", cfg.simulation.physics)
+    arena = compile_arena(ROOT / "configs" / "maps" / f"{args.map}.yaml", cfg.simulation.physics)
     env = CTFEnv(cfg, arena)
     viewer = Viewer(env, cfg.render)
     step = jax.jit(env.step)

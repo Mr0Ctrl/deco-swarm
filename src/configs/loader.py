@@ -1,112 +1,56 @@
-"""YAML configuration loader with safe dataclass fallback defaults."""
-
+import dataclasses
+import types
+import typing
 from pathlib import Path
-from typing import Any, Mapping, NamedTuple
 
 import yaml
+from .schema import Configs
 
-from .schemas import (
-    AgentConfig,
-    EpisodeConfig,
-    PhysicsConfig,
-    ProjectConfig,
-    RenderConfig,
-    RewardConfig,
-)
+class ConfigError(ValueError):
+    pass
 
 
-def _read_yaml(path: Path) -> dict[str, Any]:
-    """Read a YAML mapping if the file exists, otherwise return an empty dict."""
-    if not path.exists():
-        return {}
-    with path.open("r", encoding="utf-8") as f:
-        data = yaml.safe_load(f)
-    if data is None:
-        return {}
-    if not isinstance(data, Mapping):
-        raise ValueError(f"Expected YAML mapping in {path}, got {type(data).__name__}")
-    return dict(data)
+def _convert(tp, value, path):
+    if dataclasses.is_dataclass(tp):
+        return _build(tp, value, path)
+    
+    if isinstance(tp, types.UnionType):
+        if value is None and type(None) in typing.get_args(tp):
+            return None
+        (tp, ) = [a for a in typing.get_args(tp) if a is not type(None)]
+    
+    if value is None:
+        raise ConfigError(f"{path}: null but required")
+    
+    if tp is float and type(value) is int:
+        return float(value)
 
+    if type(value) is not tp:
+        raise ConfigError(f"{path}: expected {tp.__name__}, got {type(value).__name__} ({value!r})")
+    return value
 
-def _pick(section: Mapping[str, Any], defaults: NamedTuple, key_map: Mapping[str, str] | None = None) -> dict[str, Any]:
-    """Extract known fields from a YAML mapping, falling back to NamedTuple defaults."""
-    default_dict = defaults._asdict()
-    mapping = key_map or {k: k for k in default_dict}
-    resolved: dict[str, Any] = {}
-    for target_field, yaml_key in mapping.items():
-        if yaml_key in section:
-            resolved[target_field] = type(default_dict[target_field])(section[yaml_key])
-        else:
-            resolved[target_field] = default_dict[target_field]
-    return resolved
+def _build(cls, data, path):
+    if not isinstance(data, dict):
+        raise ConfigError(f"{path}: expected a mapping, got {type(data).__name__}")
+    hints = typing.get_type_hints(cls)
+    unknown = data.keys() - hints.keys()
+    if unknown:
+        raise ConfigError(f"{path}: unknown keys {sorted(unknown)}")
+    missing = hints.keys() - data.keys()
+    if missing:
+        raise ConfigError(f"{path}: missing keys {sorted(missing)}")
+    return cls(**{name: _convert(tp, data[name], f"{path}.{name}") for name, tp in hints.items()})
 
+def load_all(config_dir) -> Configs:
+    config_dir = Path(config_dir)
+    sections = {}
+    for name, cls in typing.get_type_hints(Configs).items():
+        with open(config_dir / f"{name}.yaml", encoding="utf-8") as f:
+            sections[name] = _build(cls, yaml.safe_load(f), name)
+    
+    return Configs(**sections)
 
-def load_agent_config(path: Path) -> AgentConfig:
-    """Load AgentConfig from agent.yaml."""
-    raw = _read_yaml(path)
-    defaults = AgentConfig()
-    body = _pick(raw.get("body", {}), defaults, {
-        "radius": "radius",
-        "linear_speed": "linear_speed",
-        "angular_speed": "angular_speed",
-    })
-    perc = _pick(raw.get("perception", {}), defaults, {
-        "ray_count": "ray_count",
-        "fov_degrees": "fov_degrees",
-        "max_distance": "max_distance",
-    })
-    tagger = _pick(raw.get("tagger", {}), defaults, {
-        "tag_range": "range",
-        "tag_cooldown_sec": "cooldown_sec",
-        "respawn_sec": "respawn_sec",
-    })
-    return AgentConfig(**{**body, **perc, **tagger})
-
-
-def load_physics_config(path: Path) -> PhysicsConfig:
-    """Load PhysicsConfig from simulation.yaml."""
-    raw = _read_yaml(path)
-    defaults = PhysicsConfig()
-    return PhysicsConfig(**_pick(raw.get("physics", {}), defaults))
-
-
-def load_environment_configs(path: Path) -> tuple[EpisodeConfig, RewardConfig]:
-    """Load EpisodeConfig and RewardConfig from environment.yaml."""
-    raw = _read_yaml(path)
-    ep_cfg = EpisodeConfig(**_pick(raw.get("episode", {}), EpisodeConfig()))
-    rew_cfg = RewardConfig(**_pick(raw.get("rewards", {}), RewardConfig()))
-    return ep_cfg, rew_cfg
-
-
-def load_render_config(path: Path) -> RenderConfig:
-    """Load RenderConfig from render.yaml."""
-    raw = _read_yaml(path)
-    defaults = RenderConfig()
-    screen = _pick(raw.get("screen", {}), defaults, {
-        "screen_width": "width",
-        "screen_height": "height",
-        "fps": "fps",
-        "title": "title",
-    })
-    cam = _pick(raw.get("camera", {}), defaults, {
-        "default_zoom": "default_zoom",
-        "min_zoom": "min_zoom",
-        "max_zoom": "max_zoom",
-    })
-    return RenderConfig(**{**screen, **cam})
-
-
-def load_project_config(config_dir: str | Path = "configs") -> ProjectConfig:
-    """Load all domain configs from config_dir with safe defaults for missing files."""
-    root = Path(config_dir)
-    agent = load_agent_config(root / "agent.yaml")
-    physics = load_physics_config(root / "simulation.yaml")
-    episode, rewards = load_environment_configs(root / "environment.yaml")
-    render = load_render_config(root / "render.yaml")
-    return ProjectConfig(
-        agent=agent,
-        physics=physics,
-        episode=episode,
-        rewards=rewards,
-        render=render,
-    )
+def require(value, name):
+    if value is None:
+        raise ConfigError(f"{name}: pending decision (null), must be set before use")
+    return value
