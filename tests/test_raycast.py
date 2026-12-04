@@ -1,114 +1,112 @@
-"""Unit tests for 2-layer team-relative semantic raycasting and ego scalars."""
+from pathlib import Path
 
 import jax
 import jax.numpy as jnp
-import pytest
+import numpy as np
 
-from src.sim import cast_all_rays, compute_ego_scalars
+from src.configs import compile_arena, load_all
+from src.configs.schema import PerceptionConfig
+from src.sim.raycast import (ALLY, ENEMY, NONE, OPP, OWN, RAY_FEATURES, WALL, cast_rays, flag_visibility,
+                             ray_features)
+from src.sim.state import BLUE, CARRIED, HOME
 
-
-def _base_scene():
-    # Simple wall at x=400 blocking anything behind it
-    segments = jnp.asarray([[[400.0, 0.0], [400.0, 500.0]]], dtype=jnp.float32)
-    segment_mask = jnp.asarray([True], dtype=bool)
-    red_base = jnp.asarray([100.0, 200.0, 50.0], dtype=jnp.float32)
-    blue_base = jnp.asarray([350.0, 200.0, 50.0], dtype=jnp.float32)
-    red_flag = jnp.asarray([100.0, 200.0], dtype=jnp.float32)
-    blue_flag = jnp.asarray([350.0, 200.0], dtype=jnp.float32)
-    return segments, segment_mask, red_base, blue_base, red_flag, blue_flag
-
-
-def test_raycast_team_relative_and_non_blocking_base():
-    segments, seg_mask, red_base, blue_base, red_flag, blue_flag = _base_scene()
-    # Agent 0 (Red) at (200, 200) looking 0 deg (+x) toward:
-    # - Blue base & flag at x=350 (radius 50 -> edge at 300; flag radius 18 -> edge at 332)
-    # - Wall behind base at x=400
-    # - Agent 1 (Blue) at (370, 200) (radius 10 -> edge at 360, behind flag/inside base!)
-    pos = jnp.asarray([[200.0, 200.0], [370.0, 200.0]], dtype=jnp.float32)
-    heading = jnp.asarray([0.0, 180.0], dtype=jnp.float32)
-    teams = jnp.asarray([0, 1], dtype=jnp.int32)
-    alive = jnp.asarray([True, True])
-    carrying = jnp.asarray([False, False])
-
-    rays = jax.jit(
-        cast_all_rays,
-        static_argnames=("agent_radius", "flag_radius", "ray_count", "fov_degrees", "max_distance"),
-    )(
-        pos, heading, teams, alive, carrying,
-        segments, seg_mask, red_flag, blue_flag, red_base, blue_base,
-        10.0, 18.0, 91, 180.0, 500.0,
-    )
-    assert rays.shape == (2, 91, 12)
-    center = 45  # 0 deg relative angle -> straight ahead
-
-    # Red agent (0) center ray sees:
-    # - Solid hit = Blue enemy at 360 - 200 = 160 px -> 0.32 (base did NOT block enemy!)
-    assert float(rays[0, center, 0]) == pytest.approx(160.0 / 500.0, abs=1e-4)
-    assert float(rays[0, center, 3]) == 1.0  # is_enemy
-    # - Flag hit = Blue (enemy) flag at 332 - 200 = 132 px -> 0.264
-    assert float(rays[0, center, 4]) == pytest.approx(132.0 / 500.0, abs=1e-4)
-    assert float(rays[0, center, 6]) == 1.0  # is_enemy_flag
-    # - Base hit = Blue (enemy) base edge at 300 - 200 = 100 px -> 0.20
-    assert float(rays[0, center, 7]) == pytest.approx(100.0 / 500.0, abs=1e-4)
-    assert float(rays[0, center, 9]) == 1.0  # is_enemy_base
-
-    # Blue agent (1) is standing INSIDE Blue (own) base looking 180 deg (-x) toward Red agent (0):
-    # - Base dist = 0.0 and is_own_base = 1.0
-    assert float(rays[1, center, 7]) == pytest.approx(0.0, abs=1e-5)
-    assert float(rays[1, center, 8]) == 1.0  # is_own_base
-    # - Solid hit = Red enemy at 370 - 210 = 160 px -> 0.32
-    assert float(rays[1, center, 0]) == pytest.approx(160.0 / 500.0, abs=1e-4)
-    assert float(rays[1, center, 3]) == 1.0  # is_enemy
+CONFIGS = Path(__file__).resolve().parents[1] / "configs"
+CFG = load_all(CONFIGS)
+ARENA = compile_arena(CONFIGS / "maps" / "ctf_open.yaml", CFG.simulation.physics)
+R = CFG.agent.body.radius_m
+FLAG_R = float(ARENA.flag_radius)
+P3 = PerceptionConfig(ray_count=3, fov_deg=180.0, max_range_m=25.0)   # rays at -90, 0, +90
+TEAM = jnp.array([0, 0, 1, 1])                                      # red_0, red_1, blue_0, blue_1
+FAR = [[10.0, 5.0], [20.0, 5.0], [40.0, 5.0], [50.0, 5.0]]          # out of the way
+MID = 1                                                             # index of the 0-degree ray
+ALL_SEEN = jnp.ones((4, 2), bool)
 
 
-def test_wall_occludes_flag_and_carried_flag_aligns_with_carrier():
-    # Wall at x=250 blocks Red agent at x=100 from seeing Blue flag at x=350
-    segments = jnp.asarray([[[250.0, 0.0], [250.0, 500.0]]], dtype=jnp.float32)
-    seg_mask = jnp.asarray([True], dtype=bool)
-    red_base = jnp.asarray([50.0, 200.0, 50.0], dtype=jnp.float32)
-    blue_base = jnp.asarray([450.0, 200.0, 50.0], dtype=jnp.float32)
-
-    # Red agent 0 at (100, 200), Blue enemy 1 at (200, 200) carrying Red flag!
-    pos = jnp.asarray([[100.0, 200.0], [200.0, 200.0]], dtype=jnp.float32)
-    heading = jnp.asarray([0.0, 180.0], dtype=jnp.float32)
-    teams = jnp.asarray([0, 1], dtype=jnp.int32)
-    alive = jnp.asarray([True, True])
-    carrying = jnp.asarray([False, True])
-    red_flag = jnp.asarray([200.0, 200.0], dtype=jnp.float32)   # carried by agent 1
-    blue_flag = jnp.asarray([450.0, 200.0], dtype=jnp.float32)  # behind wall x=250
-
-    rays = cast_all_rays(
-        pos, heading, teams, alive, carrying,
-        segments, seg_mask, red_flag, blue_flag, red_base, blue_base,
-        10.0, 18.0, 91, 180.0, 500.0,
-    )
-    center = 45
-    # Agent 0 sees Blue carrier at 90 px AND own_flag on carrier, NOT blue_flag behind wall
-    assert float(rays[0, center, 3]) == 1.0  # is_enemy
-    assert float(rays[0, center, 5]) == 1.0  # is_own_flag
-    assert float(rays[0, center, 6]) == 0.0  # enemy_flag occluded by wall!
-
-    # Carrier (agent 1) has carrying=True -> enemy_flag (red_flag for Blue) hidden from self
-    assert float(rays[1, center, 6]) == 0.0
+def cast(pos, heading, alive=None, flag_pos=None, seen=ALL_SEEN, perception=P3):
+    pos = jnp.array(pos, jnp.float32)
+    alive = jnp.ones(4, bool) if alive is None else jnp.array(alive)
+    flag_pos = ARENA.flag_stand if flag_pos is None else jnp.array(flag_pos, jnp.float32)
+    return cast_rays(pos, jnp.array(heading, jnp.float32), alive, TEAM, flag_pos, seen, ARENA, R, perception)
 
 
-def test_compute_ego_scalars():
-    pos = jnp.asarray([[100.0, 200.0], [350.0, 200.0]], dtype=jnp.float32)
-    teams = jnp.asarray([0, 1], dtype=jnp.int32)
-    prev_act = jnp.asarray([[1.0, 0.0, 0.0, 0.0], [0.0, -1.0, 1.0, 1.0]], dtype=jnp.float32)
-    carrying = jnp.asarray([False, True])
-    red_home = jnp.asarray(False)
-    blue_home = jnp.asarray(True)
-    red_base = jnp.asarray([100.0, 200.0, 50.0], dtype=jnp.float32)
-    blue_base = jnp.asarray([900.0, 200.0, 50.0], dtype=jnp.float32)
-    cooldown = jnp.asarray([0.4, 0.0], dtype=jnp.float32)
+def place(**where):
+    pos = [p[:] for p in FAR]
+    for i, p in where.items():
+        pos[int(i[1:])] = p
+    return pos
 
-    ego = compute_ego_scalars(
-        pos, teams, prev_act, carrying, red_home, blue_home, red_base, blue_base,
-        cooldown, 10.0, 0.8,
-    )
-    assert ego.shape == (2, 9)
-    # Agent 0 (Red): in_own_base=1, own_flag_home=0, enemy_flag_home=1, cooldown=0.5
-    assert ego[0, 4:].tolist() == pytest.approx([0.0, 0.0, 1.0, 1.0, 0.5])
-    # Agent 1 (Blue): carrying=1, own_flag_home=1, enemy_flag_home=0, in_own_base=0, cooldown=0.0
-    assert ego[1, 4:].tolist() == pytest.approx([1.0, 1.0, 0.0, 0.0, 0.0])
+
+def test_wall_ahead_and_nothing_sideways():
+    h = cast(place(a0=[30.0, 30.0]), [90.0, 0, 0, 0])                # red_0 looks up
+    assert int(h.solid_cls[0, MID]) == WALL
+    np.testing.assert_allclose(h.solid_dist[0, MID], 10.0, atol=1e-4)
+    assert int(h.solid_cls[0, 0]) == NONE and int(h.solid_cls[0, 2]) == NONE   # never sees itself
+    np.testing.assert_allclose(h.solid_dist[0, 0], 25.0)
+
+
+def test_nearest_solid_wins_and_team_relative():
+    h = cast(place(a0=[30.0, 30.0], a2=[30.0, 35.0]), [90.0, 0, 270.0, 0])
+    assert int(h.solid_cls[0, MID]) == ENEMY
+    np.testing.assert_allclose(h.solid_dist[0, MID], 5.0 - R, atol=1e-4)
+    assert int(h.solid_cls[2, MID]) == ENEMY                          # blue_0 sees red_0 as enemy
+    h = cast(place(a0=[30.0, 30.0], a1=[30.0, 35.0]), [90.0, 0, 0, 0])
+    assert int(h.solid_cls[0, MID]) == ALLY
+
+
+def test_enemy_inside_base_is_visible():
+    # blue base (54, 20) r 2.5. blue_0 stands inside it; red_0 looks at it from 10 m.
+    h = cast(place(a0=[44.0, 21.5], a2=[54.0, 21.5]), [0.0, 0, 0, 0])
+    assert int(h.solid_cls[0, MID]) == ENEMY                          # base does not hide the defender
+    np.testing.assert_allclose(h.solid_dist[0, MID], 10.0 - R, atol=1e-4)
+    assert int(h.base_cls[0, MID]) == OPP                             # and the base is seen too
+    np.testing.assert_allclose(h.base_dist[0, MID], 8.0, atol=1e-4)  # enters the circle at x = 52
+
+
+def test_objects_behind_a_solid_are_hidden():
+    h = cast(place(a0=[44.0, 20.0], a2=[50.0, 20.0]), [0.0, 0, 0, 0])  # blue_0 between red_0 and flag/base
+    assert int(h.solid_cls[0, MID]) == ENEMY
+    assert int(h.flag_cls[0, MID]) == NONE and int(h.base_cls[0, MID]) == NONE
+
+
+def test_inside_own_base_sees_it_at_zero_on_every_ray():
+    # B7 (main): standing inside a circle -> that circle is seen at distance 0
+    h = cast(place(a0=[6.0, 21.5]), [270.0, 0, 0, 0])               # inside red base, looking at the flag
+    assert [int(c) for c in h.base_cls[0]] == [OWN, OWN, OWN]
+    np.testing.assert_allclose(h.base_dist[0], 0.0, atol=1e-6)
+    assert int(h.flag_cls[0, MID]) == OWN                             # flag ahead, outside its circle
+    np.testing.assert_allclose(h.flag_dist[0, MID], 1.5 - FLAG_R, atol=1e-4)
+
+
+def test_carried_flag_rides_on_the_carrier():
+    # B8 (main): blue_0 carries the red flag; red_0 sees the flag on it, blue_0 itself does not
+    pos = place(a0=[30.0, 30.0], a2=[30.0, 35.0])
+    flag_pos = [[30.0, 35.0], list(map(float, ARENA.flag_stand[BLUE]))]
+    seen = flag_visibility(jnp.array([CARRIED, HOME]), jnp.array([2, -1]), 4)
+    h = cast(pos, [90.0, 0, 90.0, 0], flag_pos=flag_pos, seen=seen)
+    assert int(h.solid_cls[0, MID]) == ENEMY                          # the carrier blocks the ray ...
+    assert int(h.flag_cls[0, MID]) == OWN                             # ... but its flag is in front of it
+    np.testing.assert_allclose(h.flag_dist[0, MID], 5.0 - FLAG_R, atol=1e-4)
+    assert bool(jnp.all(h.flag_cls[2] != OPP))                        # carrier (blue) never sees the red flag
+
+
+def test_flag_visibility():
+    seen = flag_visibility(jnp.array([CARRIED, HOME]), jnp.array([3, -1]), 4)
+    assert seen.tolist() == [[True, True], [True, True], [True, True], [False, True]]
+    seen = flag_visibility(jnp.array([HOME, HOME]), jnp.array([-1, -1]), 4)
+    assert bool(seen.all())
+
+
+def test_dead_agent_invisible():
+    h = cast(place(a0=[30.0, 30.0], a2=[30.0, 35.0]), [90.0, 0, 0, 0], alive=[True, True, False, True])
+    assert int(h.solid_cls[0, MID]) == WALL
+
+
+def test_features_shape_and_range():
+    p = CFG.agent.perception
+    pos = jnp.tile(jnp.array(place(a0=[30.0, 30.0]), jnp.float32), (8, 1, 1))
+    f = jax.jit(jax.vmap(lambda ps: ray_features(
+        cast_rays(ps, jnp.zeros(4), jnp.ones(4, bool), TEAM, ARENA.flag_stand, ALL_SEEN, ARENA, R, p),
+        p.max_range_m)))
+    feats = f(pos)
+    assert feats.shape == (8, 4, p.ray_count, RAY_FEATURES) and RAY_FEATURES == 10
+    assert float(feats.min()) >= 0.0 and float(feats.max()) <= 1.0

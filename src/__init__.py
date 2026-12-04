@@ -1,1 +1,1 @@
-"""DECO-SWARM v2: Pure-JAX Multi-Agent Capture the Flag."""
+__version__ = "0.1.0"
