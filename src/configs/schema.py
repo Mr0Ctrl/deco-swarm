@@ -15,6 +15,7 @@ class PerceptionConfig:
 
 @dataclass(frozen=True)
 class TaggerConfig:
+    enabled: bool                    # False -> `fire` is a no-op, nobody gets tagged
     range_m: float
     cooldown_s: float
     hits_to_tag: int

@@ -9,7 +9,8 @@ perception:
   max_range_m: 25.0
 
 tagger:
-  range_m: 12.5
-  cooldown_s: 0.8
-  hits_to_tag: 1
-  carrier_can_fire: true
+  enabled: false           # off for the first opponent-free tasks (C6)
+  range_m: 12.5            # not stated in FTW, our choice (C2)
+  cooldown_s: 0.8          # not stated in FTW, our choice (C2)
+  hits_to_tag: 1           # single hit, no shield yet (C1); only 1 is supported
+  carrier_can_fire: true   # FTW (C3)
