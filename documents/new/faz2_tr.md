@@ -5,6 +5,15 @@
 > **Görev:** **1v0**. Tek bir kırmızı ajan, rakip yok. Mavi bayrağı alıp kendi üssüne getirecek.
 > **Süre:** ≈2 hafta. Alt aşamalar sırayla yapılacak, her biri ayrı bir commit.
 
+> **Entegrasyon sonrası güncel durum (`main` + `mozkaya_new`, bkz. [`entegrasyon_kararlari_tr.md`](entegrasyon_kararlari_tr.md)):**
+> - Arayüz artık **`SIM_CONTRACT` v2**: gözlem **909** (90 × 10 ışın + 9 öz-durum), hedef yönleri ve kalan süre yok. 2.0'daki v1 (1010) bu sürümün yerini aldı.
+> - Karar hızı **10 Hz** (`action_repeat: 6`), maç **180 s** (`max_steps: 1800`) veya `score_limit: 3`.
+> - Süre dolması artık **`truncated`** (skor limiti `terminated`). GAE'de bootstrap konusu için `SIM_CONTRACT`'taki "Note for training" bölümüne bak.
+> - Kod yolları `src.*` (örn. `src/models/`, `src/training/`, `src/configs/loader.py`). Belgede geçen `config/` = `src/configs/`.
+> - Lazer, respawn ve bayrak düşürme hazır ama `agent.tagger.enabled: false`. 1v0 için kapalı kalıyor.
+> - Ödülde vurma, taşıyıcıyı vurma ve duvar cezası terimleri de var. Duvar cezası istenmezse `collision_penalty: 0.0`.
+> - Bu planın geri kalanı (2.1–2.8) değişmedi.
+
 ---
 
 ## Bu fazın ana kuralları
@@ -249,7 +258,7 @@ train(key)  [jit]
 **Model (`models/rnn.py`)**
 - Gözlem bölünür:
   - ışınlar `(90, 10)` → `Conv1D(32, k=5) → Conv1D(32, k=5) → flatten`
-  - ego + öz-durum `(16)` → `Dense(64)`
+  - öz-durum `(9)` → `Dense(64)` (`SIM_CONTRACT` v2)
 - İkisi birleştirilir → `Dense(256)` → **GRU(256)** → actor ve critic başlıkları.
 - **`ScannedRNN` kalıbı (JaxMARL):** GRU zaman ekseninde `nn.scan` ile çalışır. Her adımda `done` ise gizli durum sıfırlanır (`jnp.where(reset, h0, h)`).
 
@@ -296,12 +305,12 @@ train(key)  [jit]
 - PPO'nun clip'li amacı: neden "çok uzaklaşma" kuralı.
 - GAE (0.8) ve advantage normalizasyonu.
 - Recurrent PPO: gizli durumun saklanması, `done` maskeleme, minibatch'lerin neden zaman ekseninde bölünmediği.
-- `terminated` ve `truncated` farkı. Bizde süre gözlemde olduğu için süre dolması da `terminated` sayılıyor (`SIM_CONTRACT`).
+- `terminated` ve `truncated` farkı. Entegrasyondan sonra süre gözlemde olmadığı için süre dolması `truncated` sayılıyor, skor limiti `terminated` (`SIM_CONTRACT` v2).
 - Potential-based shaping neden politikayı bozmaz.
 
 ## Faz 3'e taşınan notlar
 
-- Lazer, respawn ve taşıyıcı vurulunca bayrağın düşmesi (Faz 1'de hazırlanan state alanları ve stray mantığı).
+- Lazer, respawn ve taşıyıcı vurulunca bayrağın düşmesi (Faz 1'de hazırlanan state alanları ve stray mantığı). **Entegrasyonda `main`'den taşındı** (`src/sim/laser.py`), Faz 3'te sadece `agent.tagger.enabled: true` yapılacak.
 - Kural tabanlı botlar: 1v1 ve 2v2'de rakip olarak kullanılacak.
 - MAPPO (merkezi critic) ve global state'in sim state'inden kurulması.
 - FTW ödülleri: galibiyet/beraberlik/mağlubiyet + 13 olay ağırlığı. Faz 2'deki shaping'den bunlara geçiş.
