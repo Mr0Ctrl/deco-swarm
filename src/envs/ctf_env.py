@@ -7,13 +7,12 @@ from src.configs.schema import Configs
 from src.sim.collision import collide
 from src.sim.kinematics import decode_actions, integrate
 from src.sim.laser import respawn, tag
-from src.sim.raycast import RAY_FEATURES, cast_rays, ray_features
+from src.sim.raycast import RAY_FEATURES, cast_rays, flag_visibility, ray_features
 from src.sim.rules import apply_rules
-from src.sim.state import CARRIED, EnvState, agent_team, carrying_mask, initial_state, no_events
+from src.sim.state import HOME, EnvState, agent_team, carrying_mask, initial_state, no_events
 
-NUM_EGO_TARGETS = 2 # own_base, enemy_flag
-NUM_SELF = 10
-NUM_PREV_ACTION = 4
+# self state: prev action (4), carrying, own flag home, enemy flag home, in own base, cooldown
+NUM_SELF = 9
 
 class CTFEnv:
     """2-team CTF on one arena. Pure functions of (key, state, actions): jit/vmap from outside."""
@@ -26,7 +25,7 @@ class CTFEnv:
         self.team = agent_team(self.num_agents)
         self.dt = 1.0 / cfg.simulation.physics.tick_hz
         p = cfg.agent.perception
-        self.obs_size = p.ray_count * RAY_FEATURES + 3 * NUM_EGO_TARGETS + NUM_SELF + NUM_PREV_ACTION
+        self.obs_size = p.ray_count * RAY_FEATURES + NUM_SELF
         self.action_dims = (3, 3, 3, 2)
         if int(arena.spawn_mask.sum(axis=1).min()) < self.team_size:
             raise ConfigError(f"arena has fewer spawns than team_size={self.team_size}")
@@ -77,68 +76,71 @@ class CTFEnv:
 
     # step
     def step(self, key, state: EnvState, actions):
-        """actions (N, 4) int -> obs, state, reward (N,), terminated (), truncated (), info."""
+        """actions (N, 4) int -> obs, state, reward (N,), terminated (), truncated (), info.
+
+        terminated: a team reached score_limit. truncated: time limit (max_steps) without that.
+        Either one auto-resets the env inside this step; info holds the values before the reset.
+        """
         n = self.num_agents
         state = state._replace(beam_fired=jnp.zeros(n, bool), beam_end=state.pos) # beams of this step only
         (state, _, ev), _ = jax.lax.scan(self._tick, (state, actions, no_events(n)), None, length=self.cfg.environment.episode.action_repeat)
         state = state._replace(step=state.step + 1, prev_action=actions.astype(jnp.int32))
 
-        terminated = self._is_over(state)
-        reward = self._reward(state, ev, terminated)
+        terminated, truncated = self._is_over(state)
+        done = terminated | truncated
+        reward = self._reward(state, ev, done)
         info = {"events": ev, "score": state.score} # values before auto-reset
 
         # auto-reset: finished episodes continue from a fresh state
         _, reset_state = self.reset(key)
-        state = jax.tree.map(lambda r, s: jnp.where(terminated, r, s), reset_state, state)
-        truncated = jnp.array(False)
+        state = jax.tree.map(lambda r, s: jnp.where(done, r, s), reset_state, state)
         return self.get_obs(state), state, reward, terminated, truncated, info
-    
+
     def _is_over(self, state):
+        """(terminated, truncated): score limit -> terminated, time limit -> truncated (B4, B5)."""
         ep = self.cfg.environment.episode
-        over = state.step >= ep.max_steps
+        terminated = jnp.array(False)
         if ep.score_limit is not None: # static config
-            over = over | (jnp.max(state.score) >= ep.score_limit)
-        return over
-    
-    def _reward(self, state, ev, terminated):
+            terminated = jnp.max(state.score) >= ep.score_limit
+        truncated = (state.step >= ep.max_steps) & ~terminated
+        return terminated, truncated
+
+    def _reward(self, state, ev, done):
         rw = self.cfg.environment.rewards
         team, other = self.team, 1 - self.team
         team_cap = jnp.stack([jnp.any(ev.captured & (self.team == t)) for t in (0, 1)]).astype(jnp.float32)
         r = rw.capture_reward * (team_cap[team] - team_cap[other]) # zero-sum team reward
         r = r + rw.pickup_reward * ev.picked_up + rw.return_reward * ev.returned
+        r = r + rw.tag_reward * ev.tagged_enemy + rw.carrier_tag_bonus * ev.tagged_carrier
+        r = r + rw.collision_penalty * ev.collided # the weight is negative
         lead = jnp.sign(state.score[team] - state.score[other]).astype(jnp.float32)
-        r = r + jnp.where(terminated, rw.win_reward * lead, 0.0) # win +, loss -, draw 0
+        r = r + jnp.where(done, rw.win_reward * lead, 0.0) # win +, loss -, draw 0
         return r.astype(jnp.float32)
-    
-    # observation (SIM_CONTRACT v0)
+
+    # observation (SIM_CONTRACT v2)
     def get_obs(self, state: EnvState):
+        """(N, obs_size) float32: rays (R * RAY_FEATURES) + self state (NUM_SELF)."""
         cfg, p = self.cfg, self.cfg.agent.perception
         n, team, other = self.num_agents, self.team, 1 - self.team
         f32 = jnp.float32
-        carrying = carrying_mask(state.flag_state, state.flag_carrier, n)
+        radius = cfg.agent.body.radius_m
 
         # 1) rays: 3 groups (solid / flag / base), RAY_FEATURES values per ray
-        hits = cast_rays(state.pos, state.heading_deg, state.alive, carrying, team, state.flag_pos, state.flag_state != CARRIED, self.arena, cfg.agent.body.radius_m, p)
+        seen = flag_visibility(state.flag_state, state.flag_carrier, n)
+        hits = cast_rays(state.pos, state.heading_deg, state.alive, team, state.flag_pos, seen,
+                         self.arena, radius, p)
         rays = ray_features(hits, p.max_range_m).reshape(n, -1)
 
-        # 2) ego bearings to own base and enemy flag: [cos, sin, dist / diagonal], heading-relative
-        targets = jnp.stack([self.arena.base[team, :2], state.flag_pos[other]], axis=1) # (N, 2, 2)
-        rel = targets - state.pos[:, None, :]
-        ang = jnp.arctan2(rel[..., 1], rel[..., 0]) - jnp.deg2rad(state.heading_deg)[:, None]
-        d = jnp.linalg.norm(rel, axis=-1) / jnp.linalg.norm(self.arena.size)
-        ego = jnp.stack([jnp.cos(ang), jnp.sin(ang), d], axis=-1).reshape(n, -1)
-
-        # 3) self state
-        ep = cfg.environment.episode
-        selfs = jnp.concatenate([
-            carrying[:, None].astype(f32),
-            jax.nn.one_hot(state.flag_state[team], 3), # own flag: home / carried / stray
-            jax.nn.one_hot(state.flag_state[other], 3), # enemy flag
-            (~state.alive)[:, None].astype(f32), # respawning
-            (state.tag_cooldown / cfg.agent.tagger.cooldown_s)[:, None],
-            jnp.full((n, 1), 1.0 - state.step / ep.max_steps), # time left
-        ], axis=-1)
-
+        # 2) self state (main's 9 values, B10)
         fwd, left, turn, fire = decode_actions(state.prev_action)
-        prev = jnp.stack([fwd, left, turn, fire.astype(f32)], axis=-1)
-        return jnp.concatenate([rays, ego, selfs, prev], axis=-1).astype(f32)
+        own_base = self.arena.base[team] # (N, 3)
+        in_own_base = jnp.linalg.norm(state.pos - own_base[:, :2], axis=-1) <= own_base[:, 2] + radius
+        selfs = jnp.stack([
+            fwd, left, turn, fire.astype(f32), # previous action
+            carrying_mask(state.flag_state, state.flag_carrier, n).astype(f32),
+            (state.flag_state[team] == HOME).astype(f32), # own flag at its stand
+            (state.flag_state[other] == HOME).astype(f32), # enemy flag at its stand
+            in_own_base.astype(f32),
+            jnp.clip(state.tag_cooldown / cfg.agent.tagger.cooldown_s, 0.0, 1.0),
+        ], axis=-1)
+        return jnp.concatenate([rays, selfs], axis=-1).astype(f32)
