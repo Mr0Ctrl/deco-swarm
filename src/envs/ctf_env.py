@@ -8,7 +8,7 @@ from src.sim.collision import collide
 from src.sim.kinematics import decode_actions, integrate
 from src.sim.raycast import RAY_FEATURES, cast_rays, ray_features
 from src.sim.rules import apply_rules
-from src.sim.state import CARRIED, EnvState, Events, agent_team, carrying_mask, initial_state
+from src.sim.state import CARRIED, EnvState, agent_team, carrying_mask, initial_state, no_events
 
 NUM_EGO_TARGETS = 2 # own_base, enemy_flag
 NUM_SELF = 10
@@ -47,10 +47,11 @@ class CTFEnv:
         state, actions, ev = carry
         body = self.cfg.agent.body
         pos, heading = integrate(state.pos, state.heading_deg, actions, state.alive, body, self.dt)
-        pos = collide(pos, state.alive, body.radius_m, self.arena.segments, self.arena.segment_mask,
-                      self.cfg.simulation.physics.collision_iterations)
+        pos, wall_hit = collide(pos, state.alive, body.radius_m, self.arena.segments, self.arena.segment_mask,
+                                self.cfg.simulation.physics.collision_iterations)
         state = state._replace(pos=pos, heading_deg=heading)
         state, new_ev = apply_rules(state, self.arena, body.radius_m, self.cfg.environment.rules, self.dt)
+        new_ev = new_ev._replace(collided=wall_hit)
         ev = jax.tree.map(jnp.logical_or, ev, new_ev) # an event in any tick counts
         return (state, actions, ev), None
     
@@ -58,8 +59,7 @@ class CTFEnv:
     def step(self, key, state: EnvState, actions):
         """actions (N, 4) int -> obs, state, reward (N,), terminated (), truncated (), info."""
         n = self.num_agents
-        no_ev = Events(*(jnp.zeros(n, bool) for _ in Events._fields))
-        (state, _, ev), _ = jax.lax.scan(self._tick, (state, actions, no_ev), None, length=self.cfg.environment.episode.action_repeat)
+        (state, _, ev), _ = jax.lax.scan(self._tick, (state, actions, no_events(n)), None, length=self.cfg.environment.episode.action_repeat)
         state = state._replace(step=state.step + 1, prev_action=actions.astype(jnp.int32))
 
         terminated = self._is_over(state)

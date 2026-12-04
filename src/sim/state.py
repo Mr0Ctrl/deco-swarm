@@ -21,9 +21,14 @@ class EnvState(NamedTuple):
     prev_action: jax.Array # (N, 4) int  last action (part of the observation)
 
 class Events(NamedTuple):
-    picked_up: jax.Array # (N,) bool
-    returned: jax.Array # (N,) bool
-    captured: jax.Array # (N,) bool
+    """Per-agent game events. All (N,) bool, OR-ed over the ticks of one decision step."""
+    picked_up: jax.Array # picked up the enemy flag
+    returned: jax.Array # returned own stray flag
+    captured: jax.Array # scored a capture
+    collided: jax.Array # touched a wall
+
+def no_events(n):
+    return Events(*(jnp.zeros(n, bool) for _ in Events._fields))
 
 def agent_team(n):
     """[red_0..red_k, blue_0..blue_k] -> [0, .., 0, 1, .., 1]."""

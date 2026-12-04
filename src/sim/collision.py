@@ -12,7 +12,10 @@ def _closest_points(pos, segments):
     return a + t[..., None] * ab
 
 def push_out_of_walls(pos, alive, radius, segments, segment_mask):
-    """Push each agent out of its deepest overlapping wall (one pass)."""
+    """Push each agent out of its deepest overlapping wall (one pass).
+
+    Returns (new_pos (N, 2), hit (N,) bool): hit = an alive agent overlapped a wall.
+    """
     closest = _closest_points(pos, segments)
     diff = pos[:, None, :] - closest
     dist = jnp.linalg.norm(diff, axis=-1)
@@ -25,7 +28,8 @@ def push_out_of_walls(pos, alive, radius, segments, segment_mask):
     normal = diff[idx, k] / jnp.maximum(dist[idx, k], _EPS)[:, None]
 
     new_pos = pos + normal * depth[:, None]
-    return jnp.where(alive[:, None], new_pos, pos)
+    hit = alive & (depth > 0.0)
+    return jnp.where(alive[:, None], new_pos, pos), hit
 
 def separate_agents(pos, alive, radius):
     """Push overlapping alive agents apart, half each."""
@@ -42,8 +46,14 @@ def separate_agents(pos, alive, radius):
     return pos + 0.5 * jnp.sum(normal * overlap[..., None], axis=1)
 
 def collide(pos, alive, radius, segments, segment_mask, iterations):
-    """Agents first, walls last so walls always win."""
+    """Agents first, walls last so walls always win.
+
+    Returns (pos (N, 2), wall_hit (N,) bool): wall_hit = touched a wall in any pass
+    (main's `collided` flag, used for the collision penalty).
+    """
+    wall_hit = jnp.zeros(pos.shape[0], bool)
     for _ in range(iterations):
         pos = separate_agents(pos, alive, radius)
-        pos = push_out_of_walls(pos, alive, radius, segments, segment_mask)
-    return pos
+        pos, hit = push_out_of_walls(pos, alive, radius, segments, segment_mask)
+        wall_hit = wall_hit | hit
+    return pos, wall_hit

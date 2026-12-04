@@ -2,7 +2,7 @@ import jax.numpy as jnp
 
 from src.configs.arena import Arena
 from src.configs.schema import RulesConfig
-from .state import CARRIED, HOME, STRAY, EnvState, Events, agent_team, carrying_mask
+from .state import CARRIED, HOME, STRAY, EnvState, agent_team, carrying_mask, no_events
 
 
 def _closest(mask, dist):
@@ -65,7 +65,7 @@ def apply_rules(state: EnvState, arena: Arena, radius, rules: RulesConfig, dt):
         cap = (flag_state == CARRIED) & in_base & own_home
     else:
         cap = (flag_state == CARRIED) & in_base
-    events = Events(
+    events = no_events(n)._replace(
         picked_up=_who(pick, picker, n),
         returned=_who(ret, returner, n),
         captured=_who(cap, cidx, n),

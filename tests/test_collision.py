@@ -26,8 +26,9 @@ def one(p):
 
 def test_perpendicular_stops_at_radius():
     pos, alive = one([5.0, 0.3])
-    out = push_out_of_walls(pos, alive, R, FLOOR, ON)
+    out, hit = push_out_of_walls(pos, alive, R, FLOOR, ON)
     np.testing.assert_allclose(out[0], [5.0, R], atol=1e-6)
+    assert bool(hit[0])
 
 
 def test_slides_along_wall():
@@ -36,7 +37,7 @@ def test_slides_along_wall():
     act = jnp.array([[1, 0, 0, 0]])
     for _ in range(30):
         pos, heading = integrate(pos, heading, act, alive, BODY, DT)
-        pos = push_out_of_walls(pos, alive, R, FLOOR, ON)
+        pos, _ = push_out_of_walls(pos, alive, R, FLOOR, ON)
     assert float(pos[0, 0]) > 5.0 + 1.0             # moved along x
     np.testing.assert_allclose(pos[0, 1], R, atol=1e-5)
 
@@ -44,14 +45,16 @@ def test_slides_along_wall():
 def test_inner_corner():
     segs = jnp.concatenate([FLOOR, WALL_X0])
     pos, alive = one([0.3, 0.2])
-    out = collide(pos, alive, R, segs, jnp.array([True, True]), PHYS.collision_iterations)
+    out, hit = collide(pos, alive, R, segs, jnp.array([True, True]), PHYS.collision_iterations)
+    assert bool(hit[0])
     assert float(out[0, 0]) >= R - 1e-5 and float(out[0, 1]) >= R - 1e-5
 
 
 def test_masked_segment_ignored():
     pos, alive = one([5.0, 0.3])
-    out = push_out_of_walls(pos, alive, R, FLOOR, jnp.array([False]))
+    out, hit = push_out_of_walls(pos, alive, R, FLOOR, jnp.array([False]))
     np.testing.assert_allclose(out, pos)
+    assert not bool(hit[0])
 
 
 def test_two_agents_separate_symmetric():
@@ -72,8 +75,9 @@ def test_dead_agent_ignored():
     alive = jnp.array([True, False])
     out = separate_agents(pos, alive, R)
     np.testing.assert_allclose(out, pos)
-    out = push_out_of_walls(jnp.array([[5.0, 0.3]]), jnp.array([False]), R, FLOOR, ON)
+    out, hit = push_out_of_walls(jnp.array([[5.0, 0.3]]), jnp.array([False]), R, FLOOR, ON)
     np.testing.assert_allclose(out, [[5.0, 0.3]])
+    assert not bool(hit[0])
 
 
 def test_random_rollout_stays_valid():
@@ -87,7 +91,7 @@ def test_random_rollout_stays_valid():
         pos, heading = carry
         act = jax.random.randint(key, (n, 4), 0, jnp.array([3, 3, 3, 2]))
         pos, heading = integrate(pos, heading, act, alive, BODY, DT)
-        pos = collide(pos, alive, R, arena.segments, arena.segment_mask, PHYS.collision_iterations)
+        pos, _ = collide(pos, alive, R, arena.segments, arena.segment_mask, PHYS.collision_iterations)
         return (pos, heading), pos
 
     keys = jax.random.split(jax.random.key(0), 1000)
@@ -104,3 +108,14 @@ def test_random_rollout_stays_valid():
 
 def test_no_tunneling():
     assert BODY.linear_speed_mps / PHYS.tick_hz < R
+
+def test_free_agent_not_collided():
+    pos, alive = one([5.0, 5.0])
+    _, hit = collide(pos, alive, R, FLOOR, ON, PHYS.collision_iterations)
+    assert not bool(hit[0])
+
+
+def test_touching_without_overlap_is_not_a_hit():
+    pos, alive = one([5.0, R])                      # exactly on the wall surface
+    _, hit = push_out_of_walls(pos, alive, R, FLOOR, ON)
+    assert not bool(hit[0])
