@@ -87,7 +87,12 @@ _Last updated: 2026-12-04_
   - `SIM_CONTRACT` v2: 10 Hz, 180 s (`max_steps 1800`) or `score_limit 3`; score -> terminated, time -> truncated; obs 909 (90 x 10 rays + 9 self); circles seen from inside at 0; carried flag visible on its carrier.
   - Rewards now include tag, carrier-tag and collision penalty.
   - B3/B4 conflict (4500 steps vs 180 s) resolved by the user: 180 s.
-  - Next: SPS + viewer check on Ubuntu GPU, then push and open the `integration` -> `main` PR (reviewed by the friend). Phase 2 must decide the truncation bootstrap (see SIM_CONTRACT note).
+  - Pushed; `integration` -> `main` PR opened by the user (friend reviews).
+  - Docs added: `documents/oyun_kurallari_tr.md` (rules), `documents/komutlar_tr.md` (commands; training/agent-test sections are planned, not working yet).
+- **Phase 2 micro-step plan written (2026-12-04):** `documents/new/faz2_adimlar_tr.md` (0.x Ubuntu checks, then 2.1.1 ... 2.8.3). The user implements each step; Claude explains, gives near-final code in chat on request, and reviews.
+  - Next step: 0.1 (Ubuntu: `uv sync`, `uv run pytest`).
+  - Known trap: with the laser on, `respawn()` revives the passive blue agent under `opponents: none` (handled in step 2.2.1).
+  - Truncation: recommended option A (treat as done) for 1v0, decided in step 2.2.4.
 
 ## Working rules
 - The user does everything (code, files, git). Claude explains, reviews and answers, and acts only on explicit requests. This file is the one exception.

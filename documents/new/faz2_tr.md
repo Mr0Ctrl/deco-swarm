@@ -13,6 +13,7 @@
 > - Lazer, respawn ve bayrak düşürme hazır ama `agent.tagger.enabled: false`. 1v0 için kapalı kalıyor.
 > - Ödülde vurma, taşıyıcıyı vurma ve duvar cezası terimleri de var. Duvar cezası istenmezse `collision_penalty: 0.0`.
 > - Bu planın geri kalanı (2.1–2.8) değişmedi.
+> - **Uygulama sırası adım adım:** [`faz2_adimlar_tr.md`](faz2_adimlar_tr.md).
 
 ---
 
