@@ -1,6 +1,6 @@
 # Where we left off
 
-_Last updated: 2026-11-28_
+_Last updated: 2026-12-04_
 
 ## Status
 - **Phase 0.1** (Python + JAX env) done: uv, Python 3.12, JAX sees the GPU (`CudaDevice`), matmul benchmark in `scratch/`.
@@ -81,14 +81,13 @@ _Last updated: 2026-11-28_
   - **Found a flaw in ours:** a base circle blocks rays, so an enemy standing inside a base is invisible from outside. Proposed fix before Phase 2: main-style 2-layer rays (`SIM_CONTRACT` v1), and maybe add `prev_action` to obs (FTW uses it). Awaiting the user's decision.
 - **2.0 done (observation v1):** the user applied raycast/state/env. Claude applied the rest at the user's explicit request: viewer, test_raycast, test_env, SIM_CONTRACT v1. 70 tests passed, viewer smoke run OK. Not committed yet (user's call).
   - Rays: solid group blocks the ray; flag and base groups are seen only if nothing solid is in front. 11 features per ray. `prev_action` is in the obs. Obs size 1010.
-- **Remaining gaps vs main (after v1):**
-  - Main has, we don't: laser + respawn + carrier drop (our Phase 3), `collided` flag (for a collision penalty), `in_own_base` HUD bit, viewer camera follow/pan + beam drawing.
-  - Deliberate design differences: we use meters, +y up, 3×3×3×2 actions, 15 Hz, time-limit = terminated, bearings + time_left in obs, carried flag invisible, entry-only circle rule, strict config.
-- **Integration branch idea (2026-11-28):** the user wants a merged branch with the friend's main. Claude dry-ran the merge (base `abcec45`):
-  - Real path conflicts: only configs/{agent,environment,render,simulation}.yaml and tests/test_raycast.py (both sides added them). docs: we renamed them to previous/ and main modified them; git should carry the changes over to the renamed files.
-  - The big risk is silent: main's src/configs, src/sim, src/rendering, play.py and tests merge cleanly, so we would end up with two parallel codebases.
-  - Plan proposed: agree on a decision table with the friend → `integration` branch from ours → `git merge --no-ff origin/main` → resolve conflicts with ours and remove main's parallel modules → port main's laser/respawn/drop, `collided` and camera/beam viewer as separate commits → PR to main.
-  - Waiting for the user and the friend to agree.
+- **Integration done (2026-12-04), local branch `integration`, not pushed.** Built by Claude at the user's explicit request from `documents/new/entegrasyon_kararlari_tr.md` (branch from `origin/mozkaya_new`, `git merge --no-ff origin/main`, then one commit per module). 92 tests (91 pass on CPU, the GPU smoke test needs Linux).
+  - Layout `src/{configs,sim,envs,rendering,training}`, imports `from src...`; uv kept (`module-name = "src"`), maps in `configs/maps/`.
+  - From main: laser/respawn/flag drop (`src/sim/laser.py`, `tagger.enabled: false` by default), `collided`, 5-layer viewer + camera, `scripts/play.py` (60 FPS, `--laser`).
+  - `SIM_CONTRACT` v2: 10 Hz, 180 s (`max_steps 1800`) or `score_limit 3`; score -> terminated, time -> truncated; obs 909 (90 x 10 rays + 9 self); circles seen from inside at 0; carried flag visible on its carrier.
+  - Rewards now include tag, carrier-tag and collision penalty.
+  - B3/B4 conflict (4500 steps vs 180 s) resolved by the user: 180 s.
+  - Next: SPS + viewer check on Ubuntu GPU, then push and open the `integration` -> `main` PR (reviewed by the friend). Phase 2 must decide the truncation bootstrap (see SIM_CONTRACT note).
 
 ## Working rules
 - The user does everything (code, files, git). Claude explains, reviews and answers, and acts only on explicit requests. This file is the one exception.
