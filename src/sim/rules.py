@@ -1,7 +1,7 @@
 import jax.numpy as jnp
 
-from deco_swarm.config.arena import Arena
-from deco_swarm.config.schema import RulesConfig
+from src.configs.arena import Arena
+from src.configs.schema import RulesConfig
 from .state import CARRIED, HOME, STRAY, EnvState, Events, agent_team, carrying_mask
 
 

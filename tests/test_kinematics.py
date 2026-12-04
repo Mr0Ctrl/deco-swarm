@@ -4,8 +4,8 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
-from deco_swarm.config import load_all
-from deco_swarm.sim.kinematics import integrate
+from src.configs import load_all
+from src.sim.kinematics import integrate
 
 CFG = load_all(Path(__file__).resolve().parents[1] / "configs")
 BODY = CFG.agent.body

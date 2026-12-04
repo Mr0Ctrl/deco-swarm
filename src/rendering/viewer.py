@@ -2,8 +2,8 @@ import jax
 import numpy as np
 import pygame
 
-from deco_swarm.sim.raycast import ALLY, ENEMY, NONE, OPP, OWN, WALL, cast_rays
-from deco_swarm.sim.state import CARRIED, STRAY, carrying_mask
+from src.sim.raycast import ALLY, ENEMY, NONE, OPP, OWN, WALL, cast_rays
+from src.sim.state import CARRIED, STRAY, carrying_mask
 
 BG = (25, 25, 30)
 WALL_COLOR = (200, 200, 200)

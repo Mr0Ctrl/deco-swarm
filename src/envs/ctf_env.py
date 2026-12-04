@@ -1,14 +1,14 @@
 import jax
 import jax.numpy as jnp
 
-from deco_swarm.config import ConfigError
-from deco_swarm.config.arena import Arena
-from deco_swarm.config.schema import Configs
-from deco_swarm.sim.collision import collide
-from deco_swarm.sim.kinematics import decode_actions, integrate
-from deco_swarm.sim.raycast import RAY_FEATURES, cast_rays, ray_features
-from deco_swarm.sim.rules import apply_rules
-from deco_swarm.sim.state import CARRIED, EnvState, Events, agent_team, carrying_mask, initial_state
+from src.configs import ConfigError
+from src.configs.arena import Arena
+from src.configs.schema import Configs
+from src.sim.collision import collide
+from src.sim.kinematics import decode_actions, integrate
+from src.sim.raycast import RAY_FEATURES, cast_rays, ray_features
+from src.sim.rules import apply_rules
+from src.sim.state import CARRIED, EnvState, Events, agent_team, carrying_mask, initial_state
 
 NUM_EGO_TARGETS = 2 # own_base, enemy_flag
 NUM_SELF = 10

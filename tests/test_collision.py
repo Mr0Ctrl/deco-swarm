@@ -4,9 +4,9 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
-from deco_swarm.config import compile_arena, load_all
-from deco_swarm.sim.collision import _closest_points, collide, push_out_of_walls, separate_agents
-from deco_swarm.sim.kinematics import integrate
+from src.configs import compile_arena, load_all
+from src.sim.collision import _closest_points, collide, push_out_of_walls, separate_agents
+from src.sim.kinematics import integrate
 
 CONFIGS = Path(__file__).resolve().parents[1] / "configs"
 CFG = load_all(CONFIGS)
@@ -77,7 +77,7 @@ def test_dead_agent_ignored():
 
 
 def test_random_rollout_stays_valid():
-    arena = compile_arena(CONFIGS / "arenas" / "ctf_pillars.yaml", PHYS)
+    arena = compile_arena(CONFIGS / "maps" / "ctf_pillars.yaml", PHYS)
     n = 4
     pos = jnp.concatenate([arena.spawns[0, :2, :2], arena.spawns[1, :2, :2]])
     heading = jnp.concatenate([arena.spawns[0, :2, 2], arena.spawns[1, :2, 2]])

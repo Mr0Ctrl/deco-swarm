@@ -4,13 +4,13 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
-from deco_swarm.config import compile_arena, load_all
-from deco_swarm.sim.rules import apply_rules
-from deco_swarm.sim.state import BLUE, CARRIED, HOME, RED, STRAY, initial_state
+from src.configs import compile_arena, load_all
+from src.sim.rules import apply_rules
+from src.sim.state import BLUE, CARRIED, HOME, RED, STRAY, initial_state
 
 CONFIGS = Path(__file__).resolve().parents[1] / "configs"
 CFG = load_all(CONFIGS)
-ARENA = compile_arena(CONFIGS / "arenas" / "ctf_open.yaml", CFG.simulation.physics)
+ARENA = compile_arena(CONFIGS / "maps" / "ctf_open.yaml", CFG.simulation.physics)
 RULES = CFG.environment.rules
 R = CFG.agent.body.radius_m
 DT = 1.0 / CFG.simulation.physics.tick_hz

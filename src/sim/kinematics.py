@@ -1,6 +1,6 @@
 import jax.numpy as jnp
 
-from deco_swarm.config.schema import BodyConfig
+from src.configs.schema import BodyConfig
 
 # action index -> sign. 0 = none, 1 = +, 2 = -
 _SIGN = jnp.array([0.0, 1.0, -1.0])

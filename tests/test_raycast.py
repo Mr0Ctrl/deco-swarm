@@ -4,13 +4,13 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
-from deco_swarm.config import compile_arena, load_all
-from deco_swarm.config.schema import PerceptionConfig
-from deco_swarm.sim.raycast import ALLY, ENEMY, NONE, OPP, OWN, RAY_FEATURES, WALL, cast_rays, ray_features
+from src.configs import compile_arena, load_all
+from src.configs.schema import PerceptionConfig
+from src.sim.raycast import ALLY, ENEMY, NONE, OPP, OWN, RAY_FEATURES, WALL, cast_rays, ray_features
 
 CONFIGS = Path(__file__).resolve().parents[1] / "configs"
 CFG = load_all(CONFIGS)
-ARENA = compile_arena(CONFIGS / "arenas" / "ctf_open.yaml", CFG.simulation.physics)
+ARENA = compile_arena(CONFIGS / "maps" / "ctf_open.yaml", CFG.simulation.physics)
 R = CFG.agent.body.radius_m
 P3 = PerceptionConfig(ray_count=3, fov_deg=180.0, max_range_m=25.0)   # rays at -90, 0, +90
 TEAM = jnp.array([0, 0, 1, 1])                                      # red_0, red_1, blue_0, blue_1

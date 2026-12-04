@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from deco_swarm.config import ConfigError, load_all, require
+from src.configs import ConfigError, load_all, require
 
 REAL = Path(__file__).resolve().parents[1] / "configs"
 
