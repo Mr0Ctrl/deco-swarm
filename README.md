@@ -8,25 +8,37 @@
 
 Agents operate under strict **partial observability**: they perceive the world through ego-centric panoramic semantic raycasts, local proprioception, recurrent memory (`GRU`), and a learned inter-agent communication channel aggregated via permutation-invariant attention/pooling.
 
+![DECO-SWARM v2 2D Capture the Flag Arena](media/arena01.png)
+
 ---
 
-## Architecture & Design Documentation
+## Quickstart (Ubuntu + NVIDIA GPU)
 
-All system specifications, physics math, reward shaping, neural design, and safety rules live in [`documents/`](documents/README.md):
+```bash
+uv sync                                                    # Python 3.12, jax[cuda12], flax, optax, pygame, pytest
+uv run pytest                                              # all tests
+uv run python scripts/play.py --map ctf_pillars            # play with the keyboard
+uv run python scripts/play.py --mode random --laser        # watch random agents with the laser on
+```
 
-- **[System Overview & Index](documents/README.md)** — Core architectural pillars, end-to-end flow, and v1-to-v2 evolution guide.
-- **[01. Configuration & Arenas](documents/01_configuration_and_arenas.md)** — Parameter schemas and unified 2D line-segment arena compilation.
-- **[02. Simulation & Perception](documents/02_simulation_and_perception.md)** — Headless 60 Hz physics / 10 Hz decisions, sliding collisions, semantic raycasting, and ego-polar bearings.
-- **[03. Environment, Rewards & Curriculum](documents/03_environment_rewards_and_curriculum.md)** — Episodic macro-steps, termination vs. truncation, shaped rewards, CTF rules, and progressive curriculum.
-- **[04. Agent Architecture & Training](documents/04_agent_architecture_and_training.md)** — Modular late-fusion + GRU design, communication & CTDE extensions, recurrent PPO, and the 5-rule checkpoint/recovery system.
-- **[05. Visualization & Interaction](documents/05_visualization_and_interaction.md)** — Read-only 2D viewer, camera transforms, layered rendering, and human vs. AI watch modes.
-- **[06. v2 Development Roadmap](documents/06_development_roadmap.md)** — Step-by-step build phases, throughput/test gates, and evaluation plan for pure-JAX CTF.
+Layout: `src/configs` (strict YAML loader, map compiler), `src/sim` (kinematics, collision, raycast, rules, laser),
+`src/envs` (`CTFEnv`: reset/step/obs/reward/auto-reset), `src/rendering` (camera + 5-layer viewer), `src/training` (GAE).
+Configs live in `configs/` (meters), maps in `configs/maps/`.
+
+---
+
+## Documentation
+
+- **[SIM_CONTRACT](documents/SIM_CONTRACT.md)** — The simulator interface: units, actions, observation (909), step output. Current version: v2.
+- **[Roadmap](documents/new/roadmap.md)** and phase plans ([Phase 0](documents/new/phase0.md), [Phase 1](documents/new/phase1.md), [Phase 2](documents/new/phase2.md)).
+- **[Integration decisions](documents/new/integration_decisions.md)** — How `main` and `mozkaya_new` were merged.
+- **[Original architecture docs](documents/previous/)** — Chapters 01–06 and the [system overview](documents/README.md), kept for background.
 
 ---
 
 ## Repository Status
 
-- **`v2/jax-ctf`** *(active branch)*: Clean starting point for the pure-JAX CTF + communication implementation.
+- **`main`** *(active branch)*: Pure-JAX CTF simulator and environment; work happens in feature branches merged by reviewed PRs.
 - **`archive/v1-pytorch-cpp`** *(tag `v1.0-nav-archive`)*: Archived v1 single-agent PyTorch + C++ navigation prototype.
 
 ---

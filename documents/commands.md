@@ -1,0 +1,191 @@
+# DECO-SWARM Commands
+
+> Commands for setup, testing, running the simulation, training, and evaluating agents. Written for Ubuntu 22.04 + NVIDIA GPU. All commands are run from the **repository root directory**.
+> Game rules: [`game_rules.md`](game_rules.md). Environment technical interface: [`SIM_CONTRACT.md`](SIM_CONTRACT.md).
+
+| Section | Status |
+| :--- | :--- |
+| 1–5: Setup, tests, simulation, config, speed benchmark | ✅ Working |
+| 6: Training | ⏳ Not yet implemented (Phase 2.4–2.6) |
+| 7: Testing a trained agent | ⏳ Not yet implemented (Phase 2.8) |
+
+---
+
+## 1. Setup
+
+```bash
+curl -LsSf https://astral.sh/uv/install.sh | sh        # if uv is not installed (reopen terminal afterward)
+git switch integration                                 # or if merged: git switch main
+uv sync                                                # Python 3.12 + all dependencies (versions from uv.lock)
+uv run python -c "import jax; print(jax.devices())"   # should show CudaDevice
+```
+
+- If `nvidia-smi` does not work, install the driver first: `sudo ubuntu-drivers install`.
+- `uv sync` installs the project as the `src` package, so `from src.envs import CTFEnv` works from anywhere. (If using `pip` + `venv`, you can also install via `pip install -r requirements.txt`.)
+- To add a new dependency: `uv add <package>`. This updates `pyproject.toml` and `uv.lock`; commit both.
+
+## 2. Tests
+
+```bash
+uv run pytest                          # all tests
+uv run pytest -q                       # compact output
+uv run pytest tests/test_laser.py -v   # single file, with test names
+uv run pytest -k capture               # tests matching "capture" in name
+uv run pytest -x                       # stop at first failure
+```
+
+- `test_jax_gpu` fails if no GPU is available. This is intentional: it catches broken CUDA setups early.
+- `tests/conftest.py` puts XLA into deterministic mode so determinism tests can compare bit-exact results.
+
+## 3. Running the Simulation (Viewer)
+
+```bash
+uv run python scripts/play.py                                   # play with keyboard (ctf_pillars, 2v2)
+uv run python scripts/play.py --map ctf_open                    # different map
+uv run python scripts/play.py --mode random                     # all agents act randomly while you watch
+uv run python scripts/play.py --mode random --laser             # laser enabled
+uv run python scripts/play.py --team-size 3 --agent 2           # 3v3, control red_2
+```
+
+**Options**
+
+| Option | Default | Description |
+| :--- | :--- | :--- |
+| `--mode human` / `random` | `human` | `human`: you control the selected agent, others stand still. `random`: all agents act randomly. |
+| `--map <name>` | `ctf_pillars` | `configs/maps/<name>.yaml` |
+| `--team-size 1..5` | value in config (`2`) | Number of agents per team |
+| `--agent <i>` | `0` | Initially controlled/watched agent (`0` = `red_0`) |
+| `--laser` | off | Enables the laser even if disabled in config (does not modify config file) |
+| `--seed <n>` | `0` | Seed for random spawns and random actions |
+| `--max-frames <n>` | `0` (unlimited) | Exits after `n` frames |
+
+**Controls**
+
+| Key | Action |
+| :--- | :--- |
+| W / S | Forward / backward |
+| A / D | Strafe left / right |
+| Q / E or ← / → | Turn left / right |
+| Space | Fire (only when laser is enabled) |
+| Tab | Switch to next agent |
+| C | Toggle camera follow on selected agent |
+| F1 | Show / hide selected agent's rays |
+| F2 | Reset match |
+| Mouse wheel | Zoom in / out |
+| Right-click + drag | Pan camera |
+| Esc | Quit |
+
+- The viewer draws 60 frames per second and advances one physics tick per frame. Actions are read 10 times per second, matching the agents.
+- Scores are printed to the terminal on captures and at match end.
+- Short headless run (without opening a window), e.g. on a server:
+  ```bash
+  SDL_VIDEODRIVER=dummy uv run python scripts/play.py --mode random --laser --max-frames 300
+  ```
+
+## 4. Modifying Configs
+
+All settings are under `configs/`, with units in meters and seconds:
+
+| File | Contents |
+| :--- | :--- |
+| `agent.yaml` | Body (radius, speed), perception (ray count, FOV, range), laser (`enabled`, range, cooldown) |
+| `environment.yaml` | Match (`max_steps`, `action_repeat`, `team_size`, `score_limit`), rules, rewards |
+| `simulation.yaml` | Physics (`tick_hz`, collision iterations), fixed array sizes |
+| `render.yaml` | Window and camera (`pixels_per_meter`, zoom) |
+| `maps/*.yaml` | Maps |
+
+Common edits:
+- Permanently enable the laser: `agent.yaml` → `tagger.enabled: true`
+- Disable wall collision penalty: `environment.yaml` → `rewards.collision_penalty: 0.0`
+- Time limit only (no score limit): `environment.yaml` → `episode.score_limit: null`
+
+The loader is strict: unknown keys, missing keys, or wrong types raise an error with the config path, e.g. `agent.body: unknown keys ['radius_mm']`. Maps are checked for symmetry and validity on load. If you get a config error, check the path in the error message first.
+
+## 5. Using the Environment from Python and Speed Benchmark (SPS)
+
+**Basic usage**
+
+```python
+import jax
+from src.configs import compile_arena, load_all
+from src.envs import CTFEnv
+
+cfg = load_all("configs")
+env = CTFEnv(cfg, compile_arena("configs/maps/ctf_pillars.yaml", cfg.simulation.physics))
+
+obs, state = env.reset(jax.random.key(0))            # obs: (N, 909)
+actions = jax.numpy.zeros((env.num_agents, 4), int)  # [fwd/back, strafe, turn, fire]
+obs, state, reward, terminated, truncated, info = env.step(jax.random.key(1), state, actions)
+
+# thousands of envs in parallel: jax.jit(jax.vmap(env.step))
+```
+
+**Speed benchmark:** Decision steps per second (4096 envs, 100 steps):
+
+```bash
+uv run python - <<'EOF'
+import time, jax, jax.numpy as jnp
+from src.configs import compile_arena, load_all
+from src.envs import CTFEnv
+
+B, T = 4096, 100                                     # parallel envs, measured steps
+cfg = load_all("configs")
+env = CTFEnv(cfg, compile_arena("configs/maps/ctf_pillars.yaml", cfg.simulation.physics))
+step, dims = jax.vmap(env.step), jnp.array(env.action_dims)
+
+@jax.jit
+def run(key):
+    _, state = jax.vmap(env.reset)(jax.random.split(key, B))
+    def body(carry, k):
+        state, acc = carry
+        k1, k2 = jax.random.split(k)
+        actions = jax.random.randint(k1, (B, env.num_agents, 4), 0, dims)
+        obs, state, reward, *_ = step(jax.random.split(k2, B), state, actions)
+        return (state, acc + obs.sum() + reward.sum()), None   # if obs is unused, XLA removes raycast
+    (_, acc), _ = jax.lax.scan(body, (state, 0.0), jax.random.split(key, T))
+    return acc
+
+run(jax.random.key(0)).block_until_ready()          # first call: compilation
+t0 = time.perf_counter(); run(jax.random.key(1)).block_until_ready(); dt = time.perf_counter() - t0
+print(f"{jax.default_backend()}: {B} env x {T} steps -> {B * T / dt:,.0f} decision steps/s")
+EOF
+```
+
+- Using `obs` in the benchmark is important. Otherwise XLA treats the raycast calculation as dead code and eliminates it, producing an artificially high number.
+- To benchmark with the laser enabled, first set `tagger.enabled: true` in `agent.yaml`.
+- One decision step equals 6 physics ticks. Multiply the result by 6 for the tick rate.
+
+## 6. Training ⏳ not yet implemented
+
+> Training code (network, PPO, logging, checkpoints) will be written in Phase 2.3–2.5. The commands below are the **plan** in [`new/phase2.md`](new/phase2.md) and **do not work yet**. This section will be updated as the code is written.
+
+```bash
+uv run python scripts/train.py --exp f2_1v0_mlp           # 1v0 task, MLP model
+uv run python scripts/train.py --exp f2_1v0_gru           # 1v0 task, 1D-CNN + GRU model
+uv run python scripts/train.py --resume runs/<run>        # resume from last checkpoint
+uv run tensorboard --logdir runs/                         # training curves (tensorboard dependency not added yet)
+```
+
+According to the plan:
+- Experiment settings live in `configs/experiments/<exp>.yaml`, overriding the base config.
+- Each run creates a `runs/<date>_<exp>/` folder: `config.yaml` (resolved config), `tb/` (TensorBoard), `ckpt/` (checkpoints).
+- Tracked metrics: `return`, `success_rate`, `ep_len`, losses, `entropy`, `approx_kl`, `clip_frac`, `SPS`.
+- Phase 2 gate: **≥90% success** on `ctf_pillars` 1v0 with the GRU model.
+
+The only training component currently implemented is GAE: `src/training/gae.py`, tested via `uv run pytest tests/test_gae.py`.
+
+## 7. Testing a Trained Agent ⏳ not yet implemented
+
+> Policy loading will be added to `scripts/play.py` in Phase 2.8. The commands below are **planned** and **do not work yet**.
+
+```bash
+uv run python scripts/play.py --policy runs/<run>/ckpt --exp f2_1v0_gru            # watch policy (sampled)
+uv run python scripts/play.py --policy runs/<run>/ckpt --exp f2_1v0_gru --greedy   # most likely action at each step
+```
+
+According to the plan:
+- All agents play using the policy. You can take over the selected agent with the keyboard via `Tab` (mixed human + agent mode).
+- The HUD displays the selected agent's value estimate `V(s)` and action probabilities.
+- A standalone evaluation command for measuring success rate over many matches is not planned yet. `src/eval/` is an empty package reserved for this.
+
+Until this feature lands, for testing without a policy: watch random agents with `--mode random`, or play yourself with `--mode human`.

@@ -1,5 +1,7 @@
 # DECO-SWARM — Architecture & System Documentation
 
+> **Current interface:** [`SIM_CONTRACT.md`](SIM_CONTRACT.md) (v2) and the plans in [`new/`](new/roadmap.md). The chapters below are the original v2 design notes, kept in [`previous/`](previous/) for background; where they differ, `SIM_CONTRACT.md` wins.
+
 > **Welcome:** This documentation explains how DECO-SWARM works from first principles—covering configuration, continuous 2D physics, ego-centric perception, reward shaping, recurrent reinforcement learning, checkpoint safety, and decoupled visualization. It is written to be **readable by humans** and **implementation-independent**, so the entire system can be cleanly re-built in **pure JAX** for **Multi-Agent Capture the Flag (CTF) with Learned Communication**.
 
 ---
@@ -46,12 +48,12 @@ Each chapter focuses on one self-contained layer of the system:
 
 | Chapter | Focus | What You Will Learn |
 | :--- | :--- | :--- |
-| **[01. Configuration & Arenas](01_configuration_and_arenas.md)** | Parameters & Map Geometry | How tunable domains are structured and how arenas compile into unified 2D line segments. |
-| **[02. Simulation & Perception](02_simulation_and_perception.md)** | Physics & Ego-Centric Sensors | Two-timescale stepping, sliding circle-wall collisions, semantic raycasting, polar bearings, and action decoding. |
-| **[03. Environment, Rewards & Curriculum](03_environment_rewards_and_curriculum.md)** | MDP Loop & Training Progression | Action-repeat stepping, termination vs. truncation, shaped rewards, progressive stages, and parallel auto-reset. |
-| **[04. Agent Architecture & Training](04_agent_architecture_and_training.md)** | Neural Design, PPO & Safety | Modular late-fusion + GRU design, recurrent PPO pitfalls, multi-agent comms/CTDE extensions, and the 5-rule checkpoint system. |
-| **[05. Visualization & Interaction](05_visualization_and_interaction.md)** | Decoupled 2D Viewer | One-way observation boundary, 2D camera transforms, layered drawing order, and human vs. AI playback modes. |
-| **[06. v2 Development Roadmap](06_development_roadmap.md)** | Phased Build Plan | Step-by-step implementation phases (JAX physics, CTF viewer, CTDE MAPPO + comms, curriculum, ablations) and verification gates. |
+| **[01. Configuration & Arenas](previous/01_configuration_and_arenas.md)** | Parameters & Map Geometry | How tunable domains are structured and how arenas compile into unified 2D line segments. |
+| **[02. Simulation & Perception](previous/02_simulation_and_perception.md)** | Physics & Ego-Centric Sensors | Two-timescale stepping, sliding circle-wall collisions, semantic raycasting, polar bearings, and action decoding. |
+| **[03. Environment, Rewards & Curriculum](previous/03_environment_rewards_and_curriculum.md)** | MDP Loop & Training Progression | Action-repeat stepping, termination vs. truncation, shaped rewards, progressive stages, and parallel auto-reset. |
+| **[04. Agent Architecture & Training](previous/04_agent_architecture_and_training.md)** | Neural Design, PPO & Safety | Modular late-fusion + GRU design, recurrent PPO pitfalls, multi-agent comms/CTDE extensions, and the 5-rule checkpoint system. |
+| **[05. Visualization & Interaction](previous/05_visualization_and_interaction.md)** | Decoupled 2D Viewer | One-way observation boundary, 2D camera transforms, layered drawing order, and human vs. AI playback modes. |
+| **[06. v2 Development Roadmap](previous/06_development_roadmap.md)** | Phased Build Plan | Step-by-step implementation phases (JAX physics, CTF viewer, CTDE MAPPO + comms, curriculum, ablations) and verification gates. |
 
 ---
 
