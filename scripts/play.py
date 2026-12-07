@@ -9,10 +9,15 @@ Tab next agent, C follow, F1 rays, F2 reset, mouse wheel zoom, right-drag pan, E
 import argparse
 import dataclasses
 import os
+import sys
 
 os.environ.setdefault("XLA_PYTHON_CLIENT_PREALLOCATE", "false")   # leave GPU memory for others
 
 from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
 
 import jax
 import jax.numpy as jnp
@@ -22,8 +27,6 @@ import pygame
 from src.configs import compile_arena, load_all
 from src.envs import CTFEnv
 from src.rendering import Camera, PygameRenderer, rays_from_obs
-
-ROOT = Path(__file__).resolve().parents[1]
 
 
 def keyboard_action() -> list[int]:
