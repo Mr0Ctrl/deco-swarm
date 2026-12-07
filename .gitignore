@@ -224,3 +224,5 @@ references/*
 # Custom
 scratch/
 .vscode/
+*.pdf
+*.PDF
