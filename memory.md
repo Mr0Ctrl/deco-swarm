@@ -45,7 +45,7 @@ _Last updated: 2026-12-04_
   - obs = 90 rays × 10 + 6 ego + 10 self = 916
   - the 4500-step time limit counts as `terminated` (time_left is in obs, the match really ends) → no truncation fix needed in GAE
 - **Phase 0 gate:** passed. Exception: the second laptop (RTX 3070) setup is not verified yet.
-- **Phase 1 started (2026-11-28).** Detailed plan written to `documents/new/faz1_tr.md` at the user's request; follow it in order. Plan:
+- **Phase 1 started (2026-11-28).** Detailed plan written to `documents/new/phase1.md` at the user's request; follow it in order. Plan:
   - 1.1 kinematics
   - 1.2 collision (wall slide + agent push)
   - 1.3 raycast
@@ -62,7 +62,7 @@ _Last updated: 2026-12-04_
 - **1.6 done:** viewer + play.py, 65 tests passed, commit `3c3fb70`. The user played it and it looks good.
 - **1.7 done / Phase 1 closed:** 67 tests passed, commit `aededb2`. SPS on RTX 4060 is about 0.92M env-steps/s at 4096 envs (saturated). Lesson: if obs is unused, XLA removes the raycast as dead code and the number is fake.
   - Still open: the raycast note is not yet in SIM_CONTRACT. `tests/test_determinism.py` has an uncommitted change.
-- **Phase 2 plan written:** `documents/new/faz2_tr.md` (at the user's request). Steps:
+- **Phase 2 plan written:** `documents/new/phase2.md` (at the user's request). Steps:
   - 2.1 experiment configs (deep-merge overrides + `train.yaml`)
   - 2.2 env: `opponents: none`, potential-based progress shaping, `LogWrapper`
   - 2.3 MultiCategorical + MLP actor-critic
@@ -81,15 +81,15 @@ _Last updated: 2026-12-04_
   - **Found a flaw in ours:** a base circle blocks rays, so an enemy standing inside a base is invisible from outside. Proposed fix before Phase 2: main-style 2-layer rays (`SIM_CONTRACT` v1), and maybe add `prev_action` to obs (FTW uses it). Awaiting the user's decision.
 - **2.0 done (observation v1):** the user applied raycast/state/env. Claude applied the rest at the user's explicit request: viewer, test_raycast, test_env, SIM_CONTRACT v1. 70 tests passed, viewer smoke run OK. Not committed yet (user's call).
   - Rays: solid group blocks the ray; flag and base groups are seen only if nothing solid is in front. 11 features per ray. `prev_action` is in the obs. Obs size 1010.
-- **Integration done (2026-12-04), local branch `integration`, not pushed.** Built by Claude at the user's explicit request from `documents/new/entegrasyon_kararlari_tr.md` (branch from `origin/mozkaya_new`, `git merge --no-ff origin/main`, then one commit per module). 92 tests (91 pass on CPU, the GPU smoke test needs Linux).
+- **Integration done (2026-12-04), local branch `integration`, not pushed.** Built by Claude at the user's explicit request from `documents/new/integration_decisions.md` (branch from `origin/mozkaya_new`, `git merge --no-ff origin/main`, then one commit per module). 92 tests (91 pass on CPU, the GPU smoke test needs Linux).
   - Layout `src/{configs,sim,envs,rendering,training}`, imports `from src...`; uv kept (`module-name = "src"`), maps in `configs/maps/`.
   - From main: laser/respawn/flag drop (`src/sim/laser.py`, `tagger.enabled: false` by default), `collided`, 5-layer viewer + camera, `scripts/play.py` (60 FPS, `--laser`).
   - `SIM_CONTRACT` v2: 10 Hz, 180 s (`max_steps 1800`) or `score_limit 3`; score -> terminated, time -> truncated; obs 909 (90 x 10 rays + 9 self); circles seen from inside at 0; carried flag visible on its carrier.
   - Rewards now include tag, carrier-tag and collision penalty.
   - B3/B4 conflict (4500 steps vs 180 s) resolved by the user: 180 s.
   - Pushed; `integration` -> `main` PR opened by the user (friend reviews).
-  - Docs added: `documents/oyun_kurallari_tr.md` (rules), `documents/komutlar_tr.md` (commands; training/agent-test sections are planned, not working yet).
-- **Phase 2 micro-step plan written (2026-12-04):** `documents/new/faz2_adimlar_tr.md` (0.x Ubuntu checks, then 2.1.1 ... 2.8.3). The user implements each step; Claude explains, gives near-final code in chat on request, and reviews.
+  - Docs added: `documents/game_rules.md` (rules), `documents/commands.md` (commands; training/agent-test sections are planned, not working yet).
+- **Phase 2 micro-step plan written (2026-12-04):** `documents/new/phase2_steps.md` (0.x Ubuntu checks, then 2.1.1 ... 2.8.3). The user implements each step; Claude explains, gives near-final code in chat on request, and reviews.
   - Next step: 0.1 (Ubuntu: `uv sync`, `uv run pytest`).
   - Known trap: with the laser on, `respawn()` revives the passive blue agent under `opponents: none` (handled in step 2.2.1).
   - Truncation: recommended option A (treat as done) for 1v0, decided in step 2.2.4.

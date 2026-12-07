@@ -3,7 +3,7 @@
 Version: `v2`. Any change to the observation or action layout bumps the version.
 Checkpoints store this version.
 - v0 → v1: rays split into solid / flag / base groups (bases no longer hide agents); previous action added to the observation (916 → 1010).
-- v1 → v2 (integration of `main` + `mozkaya_new`, see `new/entegrasyon_kararlari_tr.md`): 10 Hz decisions, 180 s matches with a score limit, time limit → `truncated`; rays drop the carrier bit (10 values); circles are seen from inside at distance 0; a carried flag is visible on its carrier; target bearings and time left removed; self state is main's 9 values (1010 → 909); laser, respawn and flag drop added (laser off by default).
+- v1 → v2 (integration of `main` + `mozkaya_new`, see `new/integration_decisions.md`): 10 Hz decisions, 180 s matches with a score limit, time limit → `truncated`; rays drop the carrier bit (10 values); circles are seen from inside at distance 0; a carried flag is visible on its carrier; target bearings and time left removed; self state is main's 9 values (1010 → 909); laser, respawn and flag drop added (laser off by default).
 
 ## Units and coordinates
 - Meters, seconds, degrees. Pixels exist only in the viewer (`render.camera.pixels_per_meter`).

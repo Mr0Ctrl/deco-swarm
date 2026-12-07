@@ -26,6 +26,6 @@ The one exception to the no-files rule. At the end of each answer where progress
 Keep it brief (bullet points, overwrite stale lines, no history dump). It exists so context survives if Claude's memory is lost. Read it at the start of a session.
 
 ## Way of working
-- Work proceeds **phase by phase** following `documents/new/roadmap_tr.md` and the detailed phase docs (e.g. `documents/new/faz0_tr.md`). Don't jump ahead. Each sub-phase ends with the user's own commit.
+- Work proceeds **phase by phase** following `documents/new/roadmap.md` and the detailed phase docs (e.g. `documents/new/phase0.md`). Don't jump ahead. Each sub-phase ends with the user's own commit.
 - Tooling: `uv`. Run tests with `uv run pytest`. ROS is not sourced by default (it's behind the `ros` alias), so it doesn't interfere.
 - Reply in the user's language (Turkish/English). Code, comments and commits are in English.

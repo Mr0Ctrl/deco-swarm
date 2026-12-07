@@ -1,6 +1,6 @@
 # DECO-SWARM — Architecture & System Documentation
 
-> **Current interface:** [`SIM_CONTRACT.md`](SIM_CONTRACT.md) (v2) and the plans in [`new/`](new/roadmap_tr.md). The chapters below are the original v2 design notes, kept in [`previous/`](previous/) for background; where they differ, `SIM_CONTRACT.md` wins.
+> **Current interface:** [`SIM_CONTRACT.md`](SIM_CONTRACT.md) (v2) and the plans in [`new/`](new/roadmap.md). The chapters below are the original v2 design notes, kept in [`previous/`](previous/) for background; where they differ, `SIM_CONTRACT.md` wins.
 
 > **Welcome:** This documentation explains how DECO-SWARM works from first principles—covering configuration, continuous 2D physics, ego-centric perception, reward shaping, recurrent reinforcement learning, checkpoint safety, and decoupled visualization. It is written to be **readable by humans** and **implementation-independent**, so the entire system can be cleanly re-built in **pure JAX** for **Multi-Agent Capture the Flag (CTF) with Learned Communication**.
 
