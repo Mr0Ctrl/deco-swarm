@@ -8,6 +8,8 @@
 
 Agents operate under strict **partial observability**: they perceive the world through ego-centric panoramic semantic raycasts, local proprioception, recurrent memory (`GRU`), and a learned inter-agent communication channel aggregated via permutation-invariant attention/pooling.
 
+![DECO-SWARM v2 2D Capture the Flag Arena](media/arena01.png)
+
 ---
 
 ## Quickstart (Ubuntu + NVIDIA GPU)
@@ -28,8 +30,8 @@ Configs live in `configs/` (meters), maps in `configs/maps/`.
 ## Documentation
 
 - **[SIM_CONTRACT](documents/SIM_CONTRACT.md)** — The simulator interface: units, actions, observation (909), step output. Current version: v2.
-- **[Roadmap](documents/new/roadmap_tr.md)** and phase plans ([Faz 0](documents/new/faz0_tr.md), [Faz 1](documents/new/faz1_tr.md), [Faz 2](documents/new/faz2_tr.md)).
-- **[Integration decisions](documents/new/entegrasyon_kararlari_tr.md)** — How `main` and `mozkaya_new` were merged.
+- **[Roadmap](documents/new/roadmap.md)** and phase plans ([Phase 0](documents/new/phase0.md), [Phase 1](documents/new/phase1.md), [Phase 2](documents/new/phase2.md)).
+- **[Integration decisions](documents/new/integration_decisions.md)** — How `main` and `mozkaya_new` were merged.
 - **[Original architecture docs](documents/previous/)** — Chapters 01–06 and the [system overview](documents/README.md), kept for background.
 
 ---
