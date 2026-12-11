@@ -5,7 +5,7 @@ import numpy as np
 import pytest
 import yaml
 
-from src.configs import ConfigError, compile_arena, load_all, stack_arenas
+from src.configs import ConfigError, compile_arena, flip_arena_y, load_all, stack_arenas
 
 CONFIGS = Path(__file__).resolve().parents[1] / "configs"
 PHYS = load_all(CONFIGS).simulation.physics
@@ -77,3 +77,28 @@ def test_stack_two_maps():
               for n in ("ctf_open", "ctf_pillars")]
     s = stack_arenas(arenas)
     assert s.segments.shape == (2, PHYS.max_segments, 4)
+
+
+def test_mirror_x_symmetry_valid_and_invalid(tmp_path):
+    spawns = {
+        "red": [[9.0, 12.0, 30.0]],
+        "blue": [[51.0, 12.0, 150.0]],
+    }
+    walls = {"segments": [[[20.0, 8.0], [25.0, 15.0]], [[40.0, 8.0], [35.0, 15.0]]], "boxes": []}
+    a = compile_arena(make(tmp_path, symmetry="mirror_x", spawns=spawns, walls=walls), PHYS)
+    assert int(a.segment_mask.sum()) == 6
+
+    bad_spawns = {"red": [[9.0, 12.0, 30.0]], "blue": [[51.0, 12.0, 210.0]]}
+    with pytest.raises(ConfigError, match="spawns"):
+        compile_arena(make(tmp_path, symmetry="mirror_x", spawns=bad_spawns, walls=walls), PHYS)
+
+
+def test_flip_arena_y(tmp_path):
+    walls = {"segments": [[[23.5, 12.0], [36.5, 28.0]]], "boxes": []}
+    spawns = {"red": [[9.0, 16.0, 45.0]], "blue": [[51.0, 24.0, 225.0]]}
+    a = compile_arena(make(tmp_path, spawns=spawns, walls=walls), PHYS)
+    f = flip_arena_y(a)
+    np.testing.assert_allclose(f.segments[4], [23.5, 28.0, 36.5, 12.0])
+    np.testing.assert_allclose(f.spawns[0, 0], [9.0, 24.0, 315.0])
+    np.testing.assert_allclose(f.spawns[1, 0], [51.0, 16.0, 135.0])
+    assert float(f.segments[10].sum()) == 0.0  # padding remains zero

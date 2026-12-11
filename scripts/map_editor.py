@@ -46,13 +46,39 @@ def _rot_pt(p, W, H):
     return [_r(W - p[0]), _r(H - p[1])]
 
 
+def _mirror_x_pt(p, W):
+    return [_r(W - p[0]), _r(p[1])]
+
+
+def _mirror_y_pt(p, H):
+    return [_r(p[0]), _r(H - p[1])]
+
+
 def _rot_box(b, W, H):
     x, y, w, h = b
     return [_r(W - x - w), _r(H - y - h), _r(w), _r(h)]
 
 
+def _mirror_x_box(b, W):
+    x, y, w, h = b
+    return [_r(W - x - w), _r(y), _r(w), _r(h)]
+
+
+def _mirror_y_box(b, H):
+    x, y, w, h = b
+    return [_r(x), _r(H - y - h), _r(w), _r(h)]
+
+
 def _rot_seg(s, W, H):
     return [_rot_pt(s[0], W, H), _rot_pt(s[1], W, H)]
+
+
+def _mirror_x_seg(s, W):
+    return [_mirror_x_pt(s[0], W), _mirror_x_pt(s[1], W)]
+
+
+def _mirror_y_seg(s, H):
+    return [_mirror_y_pt(s[0], H), _mirror_y_pt(s[1], H)]
 
 
 def _same_pt(a, b):
@@ -145,6 +171,7 @@ def segment_count(data: dict) -> int:
 
 class MapEditor:
     TOOLS = ("segment", "box", "spawn", "base", "flag", "erase")
+    MIRROR_MODES = ("rotate_180", "mirror_x", "4-way")
 
     def __init__(self, map_path: Path, data: dict, physics, agent_radius: float):
         self.map_path = map_path
@@ -153,10 +180,12 @@ class MapEditor:
         self.agent_radius = agent_radius
         self.undo_stack = []
         self.tool_idx = 0
+        sym = data.get("symmetry", "rotate_180")
+        self.mirror_idx = self.MIRROR_MODES.index(sym) if sym in self.MIRROR_MODES else 0
         self.snap_step = 0.5
         self.snap_enabled = True
         self.drag_start = None
-        self.status_msg = "Ready. Draw on one side; rotate_180 twin mirrors automatically."
+        self.status_msg = "Ready. [M] mirror mode, [Y] flip-Y, [Shift+S] save copy."
         self.status_ok = True
 
         self.win_w = 1120
@@ -208,16 +237,84 @@ class MapEditor:
             self.status_msg = "Undid last change."
             self.status_ok = True
 
+    @property
+    def mirror_mode(self) -> str:
+        return self.MIRROR_MODES[self.mirror_idx]
+
+    def _twin_pt(self, p):
+        if self.mirror_mode == "mirror_x":
+            return _mirror_x_pt(p, self.W), lambda h: round((180.0 - h) % 360.0, 1)
+        return _rot_pt(p, self.W, self.H), lambda h: round((h + 180.0) % 360.0, 1)
+
+    def _sym_segs(self, seg):
+        cands = [seg]
+        if self.mirror_mode in ("rotate_180", "4-way"):
+            cands.append(_rot_seg(seg, self.W, self.H))
+        if self.mirror_mode in ("mirror_x", "4-way"):
+            cands.append(_mirror_x_seg(seg, self.W))
+        if self.mirror_mode == "4-way":
+            cands.append(_mirror_y_seg(seg, self.H))
+        out = []
+        for s in cands:
+            if not any(_same_seg(s, e) for e in out):
+                out.append(s)
+        return out
+
+    def _sym_boxes(self, box):
+        cands = [box]
+        if self.mirror_mode in ("rotate_180", "4-way"):
+            cands.append(_rot_box(box, self.W, self.H))
+        if self.mirror_mode in ("mirror_x", "4-way"):
+            cands.append(_mirror_x_box(box, self.W))
+        if self.mirror_mode == "4-way":
+            cands.append(_mirror_y_box(box, self.H))
+        out = []
+        for b in cands:
+            if not any(_same_box(b, e) for e in out):
+                out.append(b)
+        return out
+
+    def cycle_mirror_mode(self):
+        self.push_undo()
+        self.mirror_idx = (self.mirror_idx + 1) % len(self.MIRROR_MODES)
+        self.data["symmetry"] = "mirror_x" if self.mirror_mode == "mirror_x" else "rotate_180"
+        # Re-sync Blue base, flag, and spawns from Red so existing items stay valid
+        rb = self.data["bases"]["red"]
+        rf = self.data["flags"]["red"]
+        b_pt, _ = self._twin_pt(rb[:2])
+        f_pt, _ = self._twin_pt(rf)
+        self.data["bases"]["blue"] = [*b_pt, rb[2]]
+        self.data["flags"]["blue"] = f_pt
+        new_blue = []
+        for sx, sy, hd in self.data["spawns"]["red"]:
+            spt, shd = self._twin_pt([sx, sy])
+            new_blue.append([*spt, shd(hd)])
+        self.data["spawns"]["blue"] = new_blue
+        self.status_msg = f"Mirror mode: {self.mirror_mode} (YAML symmetry: {self.data['symmetry']})."
+        self.status_ok = True
+
+    def flip_y(self):
+        self.push_undo()
+        H = self.H
+        self.data["walls"]["segments"] = [_mirror_y_seg(s, H) for s in self.data["walls"]["segments"]]
+        self.data["walls"]["boxes"] = [_mirror_y_box(b, H) for b in self.data["walls"]["boxes"]]
+        for team in ("red", "blue"):
+            bx, by, br = self.data["bases"][team]
+            self.data["bases"][team] = [_r(bx), _r(H - by), br]
+            fx, fy = self.data["flags"][team]
+            self.data["flags"][team] = [_r(fx), _r(H - fy)]
+            self.data["spawns"][team] = [[_r(sx), _r(H - sy), round((-hd) % 360.0, 1)] for sx, sy, hd in self.data["spawns"][team]]
+        self.status_msg = "Flipped entire map vertically (y -> H - y)."
+        self.status_ok = True
+
     def add_segment(self, p1, p2):
         if _same_pt(p1, p2):
             return
         self.push_undo()
         seg = [list(p1), list(p2)]
-        twin = _rot_seg(seg, self.W, self.H)
-        self.data["walls"]["segments"].append(seg)
-        if not _same_seg(seg, twin):
-            self.data["walls"]["segments"].append(twin)
-        self.status_msg = f"Added mirrored segment ({seg[0]} -> {seg[1]})."
+        twins = self._sym_segs(seg)
+        self.data["walls"]["segments"].extend(twins)
+        self.status_msg = f"Added {len(twins)} segment(s) ({self.mirror_mode})."
         self.status_ok = True
 
     def add_box(self, p1, p2):
@@ -229,11 +326,9 @@ class MapEditor:
             return
         self.push_undo()
         box = [x, y, w, h]
-        twin = _rot_box(box, self.W, self.H)
-        self.data["walls"]["boxes"].append(box)
-        if not _same_box(box, twin):
-            self.data["walls"]["boxes"].append(twin)
-        self.status_msg = f"Added mirrored box {box}."
+        twins = self._sym_boxes(box)
+        self.data["walls"]["boxes"].extend(twins)
+        self.status_msg = f"Added {len(twins)} box(es) ({self.mirror_mode})."
         self.status_ok = True
 
     def add_spawn(self, p1, p2):
@@ -244,32 +339,35 @@ class MapEditor:
         dx, dy = p2[0] - p1[0], p2[1] - p1[1]
         hd = round(math.degrees(math.atan2(dy, dx)), 1) if math.hypot(dx, dy) > 0.2 else 0.0
         self.push_undo()
+        twin_pt, twin_hd = self._twin_pt(p1)
         self.data["spawns"]["red"].append([p1[0], p1[1], hd])
-        self.data["spawns"]["blue"].append([*_rot_pt(p1, self.W, self.H), round((hd + 180.0) % 360.0, 1)])
-        self.status_msg = f"Added spawn [{p1[0]}, {p1[1]}, {hd}] + Blue twin."
+        self.data["spawns"]["blue"].append([*twin_pt, twin_hd(hd)])
+        self.status_msg = f"Added spawn [{p1[0]}, {p1[1]}, {hd}] + Blue twin ({self.mirror_mode})."
         self.status_ok = True
 
     def set_base(self, pt):
         self.push_undo()
         r = float(self.data["bases"]["red"][2])
+        twin_pt, _ = self._twin_pt(pt)
         self.data["bases"]["red"] = [pt[0], pt[1], r]
-        self.data["bases"]["blue"] = [*_rot_pt(pt, self.W, self.H), r]
-        self.status_msg = f"Moved Red/Blue bases to {pt} / {_rot_pt(pt, self.W, self.H)}."
+        self.data["bases"]["blue"] = [*twin_pt, r]
+        self.status_msg = f"Moved Red/Blue bases to {pt} / {twin_pt}."
         self.status_ok = True
 
     def set_flag(self, pt):
         self.push_undo()
+        twin_pt, _ = self._twin_pt(pt)
         self.data["flags"]["red"] = [pt[0], pt[1]]
-        self.data["flags"]["blue"] = _rot_pt(pt, self.W, self.H)
-        self.status_msg = f"Moved Red/Blue flags to {pt} / {_rot_pt(pt, self.W, self.H)}."
+        self.data["flags"]["blue"] = twin_pt
+        self.status_msg = f"Moved Red/Blue flags to {pt} / {twin_pt}."
         self.status_ok = True
 
     def erase_near(self, pt):
         px, py = pt
         # 1. Spawns (keep at least 1)
         if len(self.data["spawns"]["red"]) > 1:
-            for i, s in enumerate(self.data["spawns"]["red"]):
-                if math.hypot(px - s[0], py - s[1]) < 1.2 or math.hypot(px - (self.W - s[0]), py - (self.H - s[1])) < 1.2:
+            for i, (sr, sb) in enumerate(zip(self.data["spawns"]["red"], self.data["spawns"]["blue"])):
+                if math.hypot(px - sr[0], py - sr[1]) < 1.2 or math.hypot(px - sb[0], py - sb[1]) < 1.2:
                     self.push_undo()
                     self.data["spawns"]["red"].pop(i)
                     self.data["spawns"]["blue"].pop(i)
@@ -281,9 +379,9 @@ class MapEditor:
         for i, seg in enumerate(segs):
             if _dist_pt_seg(px, py, seg[0][0], seg[0][1], seg[1][0], seg[1][1]) < 1.0:
                 self.push_undo()
-                twin = _rot_seg(seg, self.W, self.H)
-                self.data["walls"]["segments"] = [s for j, s in enumerate(segs) if j != i and not _same_seg(s, twin)]
-                self.status_msg = "Removed segment (+ symmetric twin)."
+                twins = self._sym_segs(seg)
+                self.data["walls"]["segments"] = [s for s in segs if not any(_same_seg(s, t) for t in twins)]
+                self.status_msg = "Removed segment (+ symmetric twins)."
                 self.status_ok = True
                 return
         # 3. Boxes
@@ -292,21 +390,34 @@ class MapEditor:
             bx, by, bw, bh = b
             if bx - 0.5 <= px <= bx + bw + 0.5 and by - 0.5 <= py <= by + bh + 0.5:
                 self.push_undo()
-                twin = _rot_box(b, self.W, self.H)
-                self.data["walls"]["boxes"] = [x for j, x in enumerate(boxes) if j != i and not _same_box(x, twin)]
-                self.status_msg = "Removed box (+ symmetric twin)."
+                twins = self._sym_boxes(b)
+                self.data["walls"]["boxes"] = [x for x in boxes if not any(_same_box(x, t) for t in twins)]
+                self.status_msg = "Removed box (+ symmetric twins)."
                 self.status_ok = True
                 return
 
-    def save(self):
-        save_map_yaml(self.map_path, self.data)
+    def save(self, target_path: Path | None = None):
+        dest = target_path or self.map_path
+        self.data["name"] = dest.stem
+        save_map_yaml(dest, self.data)
         try:
-            compile_arena(self.map_path, self.physics)
-            self.status_msg = f"Saved & validated: {self.map_path.name}"
+            compile_arena(dest, self.physics)
+            self.map_path = dest
+            self.status_msg = f"Saved & validated: {dest.name}"
             self.status_ok = True
         except Exception as exc:
             self.status_msg = f"Saved, but validation failed: {exc}"
             self.status_ok = False
+
+    def save_copy(self):
+        stem = self.map_path.stem
+        idx = 2
+        while True:
+            cand = self.map_path.with_name(f"{stem}_v{idx}.yaml")
+            if not cand.exists():
+                self.save(cand)
+                return
+            idx += 1
 
     def draw(self, surf, font):
         surf.fill(BG_COLOR)
@@ -367,26 +478,24 @@ class MapEditor:
         tool = self.TOOLS[self.tool_idx]
         if self.drag_start is not None:
             if tool == "segment":
-                pygame.draw.line(surf, PREVIEW_COLOR, self.world_to_px(*self.drag_start), self.world_to_px(*wpt), 2)
-                t1, t2 = _rot_seg([self.drag_start, wpt], self.W, self.H)
-                pygame.draw.line(surf, PREVIEW_COLOR, self.world_to_px(*t1), self.world_to_px(*t2), 1)
+                for idx, (s1, s2) in enumerate(self._sym_segs([self.drag_start, wpt])):
+                    pygame.draw.line(surf, PREVIEW_COLOR, self.world_to_px(*s1), self.world_to_px(*s2), 2 if idx == 0 else 1)
             elif tool == "box":
-                for bx0, by0, bx1, by1 in (
-                    (min(self.drag_start[0], wpt[0]), min(self.drag_start[1], wpt[1]), max(self.drag_start[0], wpt[0]), max(self.drag_start[1], wpt[1])),
-                    (min(self.W - self.drag_start[0], self.W - wpt[0]), min(self.H - self.drag_start[1], self.H - wpt[1]), max(self.W - self.drag_start[0], self.W - wpt[0]), max(self.H - self.drag_start[1], self.H - wpt[1])),
-                ):
-                    p_tl = self.world_to_px(bx0, by1)
-                    p_br = self.world_to_px(bx1, by0)
-                    pygame.draw.rect(surf, PREVIEW_COLOR, (p_tl[0], p_tl[1], p_br[0] - p_tl[0], p_br[1] - p_tl[1]), 2)
+                bx, by = min(self.drag_start[0], wpt[0]), min(self.drag_start[1], wpt[1])
+                bw, bh = abs(wpt[0] - self.drag_start[0]), abs(wpt[1] - self.drag_start[1])
+                for idx, (rx, ry, rw, rh) in enumerate(self._sym_boxes([bx, by, bw, bh])):
+                    p_tl = self.world_to_px(rx, ry + rh)
+                    p_br = self.world_to_px(rx + rw, ry)
+                    pygame.draw.rect(surf, PREVIEW_COLOR, (p_tl[0], p_tl[1], p_br[0] - p_tl[0], p_br[1] - p_tl[1]), 2 if idx == 0 else 1)
             elif tool == "spawn":
                 pygame.draw.line(surf, PREVIEW_COLOR, self.world_to_px(*self.drag_start), self.world_to_px(*wpt), 2)
 
         # HUD
         segs = segment_count(self.data)
         seg_col = WARN_COLOR if segs > self.physics.max_segments else TEXT_COLOR
-        top_txt = f"Tool [1-6]: {tool.upper()}   |   Snap(G): {self.snap_step if self.snap_enabled else 'OFF'}m   |   Cursor: ({wpt[0]:.1f}, {wpt[1]:.1f})   |   Segs: {segs}/{self.physics.max_segments}"
+        top_txt = f"Tool [1-6]: {tool.upper()}  |  Mirror(M): {self.mirror_mode}  |  Snap(G): {self.snap_step if self.snap_enabled else 'OFF'}m  |  ({wpt[0]:.1f},{wpt[1]:.1f})  |  Segs: {segs}/{self.physics.max_segments}"
         surf.blit(font.render(top_txt, True, seg_col), (14, 13))
-        bot_txt = f"[Z] Undo  [S] Save  [Esc] Quit   |   {self.status_msg}"
+        bot_txt = f"[Z] Undo  [Y] FlipY  [S] Save  [Shift+S] Copy  [Esc] Quit   |   {self.status_msg}"
         surf.blit(font.render(bot_txt, True, OK_COLOR if self.status_ok else WARN_COLOR), (14, self.win_h - 25))
 
     def run(self):
@@ -411,10 +520,17 @@ class MapEditor:
                         self.drag_start = None
                     elif ev.key == pygame.K_g:
                         self.snap_enabled = not self.snap_enabled
+                    elif ev.key == pygame.K_m:
+                        self.cycle_mirror_mode()
+                    elif ev.key == pygame.K_y:
+                        self.flip_y()
                     elif ev.key == pygame.K_z:
                         self.undo()
                     elif ev.key == pygame.K_s:
-                        self.save()
+                        if ev.mod & pygame.KMOD_SHIFT:
+                            self.save_copy()
+                        else:
+                            self.save()
                 elif ev.type == pygame.MOUSEBUTTONDOWN and ev.button == 1:
                     wpt = self.px_to_world(*ev.pos)
                     tool = self.TOOLS[self.tool_idx]

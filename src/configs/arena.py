@@ -49,27 +49,37 @@ def _same_set(a, b):
     close = np.abs(a[:, None, :] - b[None, :, :]).max(-1) < TOL     # (len_a, len_b)
     return bool(close.any(1).all() and close.any(0).all())
 
-def _check_rotate_180(segs, base, flag, spawns, W, H, name):
-    def fail(what):
-        raise ConfigError(f"{name}: not rotate_180 symmetric ({what})")
+def _mirror_x_points(p, W):
+    return np.stack([W - p[..., 0], p[..., 1]], axis=-1)
 
-    if not np.allclose(_rot_points(base[RED, :2], W, H), base[BLUE, :2], atol=TOL) \
+
+def _check_symmetry(segs, base, flag, spawns, W, H, name, mode):
+    if mode == "rotate_180":
+        tf_pts = lambda p: _rot_points(p, W, H)
+        tf_hdg = lambda h: (h + 180.0) % 360.0
+    else:  # mirror_x
+        tf_pts = lambda p: _mirror_x_points(p, W)
+        tf_hdg = lambda h: (180.0 - h) % 360.0
+
+    def fail(what):
+        raise ConfigError(f"{name}: not {mode} symmetric ({what})")
+
+    if not np.allclose(tf_pts(base[RED, :2]), base[BLUE, :2], atol=TOL) \
             or abs(base[RED, 2] - base[BLUE, 2]) > TOL:
         fail("bases")
-    if not np.allclose(_rot_points(flag[RED], W, H), flag[BLUE], atol=TOL):
+    if not np.allclose(tf_pts(flag[RED]), flag[BLUE], atol=TOL):
         fail("flags")
 
     def pose_feats(s):
         h = np.deg2rad(s[:, 2])
         return np.concatenate([s[:, :2], np.cos(h)[:, None], np.sin(h)[:, None]], axis=1)
-    red_rot = np.concatenate([_rot_points(spawns[RED][:, :2], W, H),
-                              (spawns[RED][:, 2:] + 180.0) % 360.0], axis=1)
-    if not _same_set(pose_feats(red_rot), pose_feats(spawns[BLUE])):
+    red_tf = np.concatenate([tf_pts(spawns[RED][:, :2]), tf_hdg(spawns[RED][:, 2:])], axis=1)
+    if not _same_set(pose_feats(red_tf), pose_feats(spawns[BLUE])):
         fail("spawns")
 
-    rot = np.concatenate([_rot_points(segs[:, :2], W, H), _rot_points(segs[:, 2:], W, H)], axis=1)
+    tf_segs = np.concatenate([tf_pts(segs[:, :2]), tf_pts(segs[:, 2:])], axis=1)
     both = lambda s: np.concatenate([s, s[:, [2, 3, 0, 1]]])          # [a,b] == [b,a]
-    if not _same_set(both(segs), both(rot)):
+    if not _same_set(both(segs), both(tf_segs)):
         fail("walls")
 
 def compile_arena(path, physics: PhysicsConfig) -> Arena:
@@ -95,8 +105,8 @@ def compile_arena(path, physics: PhysicsConfig) -> Arena:
     pts = np.concatenate([base[:, :2], flag, spawns[RED][:, :2], spawns[BLUE][:, :2]])
     if (pts < 0).any() or (pts[:, 0] > W).any() or (pts[:, 1] > H).any():
         raise ConfigError(f"{name}: base/flag/spawn outside the map")
-    if m["symmetry"] == "rotate_180":
-        _check_rotate_180(segs, base, flag, spawns, W, H, name)
+    if m["symmetry"] in ("rotate_180", "mirror_x"):
+        _check_symmetry(segs, base, flag, spawns, W, H, name, m["symmetry"])
     elif m["symmetry"] != "none":
         raise ConfigError(f"{name}: unknown symmetry {m['symmetry']!r}")
 
@@ -123,3 +133,15 @@ def compile_arena(path, physics: PhysicsConfig) -> Arena:
 
 def stack_arenas(arenas):
     return jax.tree.map(lambda *xs: jnp.stack(xs), *arenas)
+
+
+def flip_arena_y(arena: Arena) -> Arena:
+    """Reflect an Arena vertically (y -> H - y) to balance chiral maps at runtime."""
+    H = arena.size[1]
+    segs_flipped = arena.segments.at[:, 1].set(H - arena.segments[:, 1]).at[:, 3].set(H - arena.segments[:, 3])
+    segs = jnp.where(arena.segment_mask[:, None], segs_flipped, 0.0)
+    base = arena.base.at[:, 1].set(H - arena.base[:, 1])
+    flag_stand = arena.flag_stand.at[:, 1].set(H - arena.flag_stand[:, 1])
+    sp_flipped = arena.spawns.at[:, :, 1].set(H - arena.spawns[:, :, 1]).at[:, :, 2].set((-arena.spawns[:, :, 2]) % 360.0)
+    spawns = jnp.where(arena.spawn_mask[:, :, None], sp_flipped, 0.0)
+    return arena._replace(segments=segs, base=base, flag_stand=flag_stand, spawns=spawns)
