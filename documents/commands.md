@@ -185,18 +185,16 @@ uv run tensorboard --logdir runs/                                   # live curve
 - Tests: `uv run pytest tests/test_ppo.py tests/test_checkpoint.py`.
 - Phase 2 gate: **≥90% success** on `ctf_pillars` 1v0 with the GRU model.
 
-## 7. Testing a Trained Agent ⏳ not yet implemented
-
-> Policy loading will be added to `scripts/play.py` in Phase 2.8. The commands below are **planned** and **do not work yet**.
+## 7. Testing a Trained Agent
 
 ```bash
-uv run python scripts/play.py --policy runs/<run>/ckpt --exp f2_1v0_gru            # watch policy (sampled)
-uv run python scripts/play.py --policy runs/<run>/ckpt --exp f2_1v0_gru --greedy   # most likely action at each step
+uv run python scripts/play.py --policy runs/<run>                    # watch the policy (sampled actions)
+uv run python scripts/play.py --policy runs/<run> --greedy           # most likely action at each step
+uv run python scripts/play.py --policy runs/<run> --map ctf_pillars  # same policy on another map
 ```
 
-According to the plan:
-- All agents play using the policy. You can take over the selected agent with the keyboard via `Tab` (mixed human + agent mode).
-- The HUD displays the selected agent's value estimate `V(s)` and action probabilities.
-- A standalone evaluation command for measuring success rate over many matches is not planned yet. `src/eval/` is an empty package reserved for this.
-
-Until this feature lands, for testing without a policy: watch random agents with `--mode random`, or play yourself with `--mode human`.
+- Config and map come from the run itself (`ckpt/latest.json`), so the viewer env matches training. `--exp` can't be combined with `--policy`; `--map` and `--team-size` can override.
+- All agents play using the policy (parameter sharing). `Tab` selects an agent, `H` hands it to the keyboard and back (mixed human + agent mode).
+- The HUD shows the selected agent's value estimate `V(s)`, its episode return, and the probability of each choice per action head (move / strafe / turn / fire).
+- Sampled vs greedy: training samples, so sampled play is what the curves measured. Greedy is usually cleaner but can get stuck in loops.
+- A standalone evaluation command for measuring success rate over many matches is not implemented yet. `src/eval/` is reserved for this.
