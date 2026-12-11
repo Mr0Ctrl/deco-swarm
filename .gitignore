@@ -226,3 +226,5 @@ scratch/
 .vscode/
 *.pdf
 *.PDF
+# Training runs (TensorBoard logs, checkpoints, plots)
+runs/
