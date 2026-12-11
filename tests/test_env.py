@@ -1,12 +1,14 @@
 from pathlib import Path
+import pytest
 
 import jax
 import jax.numpy as jnp
 import numpy as np
 
-from src.configs import compile_arena, load_all
+from src.configs import ConfigError, deep_merge, from_dict, to_dict, compile_arena, load_all
 from src.envs import CTFEnv
 from src.sim.state import BLUE, CARRIED, RED, STRAY
+from src.sim.raycast import RAY_FEATURES
 
 CONFIGS = Path(__file__).resolve().parents[1] / "configs"
 CFG = load_all(CONFIGS)
@@ -18,6 +20,11 @@ NOOP = jnp.zeros((N, 4), jnp.int32)
 
 def random_actions(key):
     return jax.random.randint(key, (N, 4), 0, jnp.array(ENV.action_dims))
+
+
+def env_with(override):
+    """CTFEnv on ARENA with `override` deep-merged into the base config."""
+    return CTFEnv(from_dict(deep_merge(to_dict(CFG), override)), ARENA)
 
 
 def test_shapes():
@@ -137,3 +144,63 @@ def test_wall_contact_costs_collision_penalty():
     assert info["events"].collided.tolist() == [True, False, False, False]
     np.testing.assert_allclose(reward[0], CFG.environment.rewards.collision_penalty, rtol=1e-6)
     np.testing.assert_allclose(reward[1:], 0.0)
+
+
+def test_opponents_invalid_value():
+    with pytest.raises(ConfigError, match="opponents"):
+        env_with({"environment": {"episode": {"opponents": "nobody"}}})
+
+
+@pytest.mark.parametrize("laser", [False, True])
+def test_no_opponents_blue_stays_dead(laser):
+    env = env_with({"environment": {"episode": {"opponents": "none"}}, "agent": {"tagger": {"enabled": laser}}})
+    n, r = env.num_agents, env.cfg.agent.perception.ray_count
+    blue = np.asarray(env.team) == BLUE
+    step = jax.jit(env.step)
+    obs, state = env.reset(jax.random.key(0))
+    key = jax.random.key(1)
+    for _ in range(200):
+        key, ka, ks = jax.random.split(key, 3)
+        actions = jax.random.randint(ka, (n, 4), 0, jnp.array(env.action_dims))
+        obs, state, *_ = step(ks, state, actions)
+        assert not np.asarray(state.alive)[blue].any()
+        rays = np.asarray(obs[:, : r * RAY_FEATURES]).reshape(n, r, RAY_FEATURES)
+        assert rays[~blue, :, 3].max() == 0          # column 3 = solid hit is an enemy
+
+
+def shaped_env(weight, gamma=0.99):
+    return env_with({"environment": {"episode": {"opponents": "none", "team_size": 1},
+                                     "rewards": {"progress_weight": weight}},
+                     "train": {"ppo": {"gamma": gamma}}})
+
+
+def shaping_of(action, gamma=0.99):
+    """Shaping part of red_0's reward for one step from spawn, facing +x (toward the blue flag)."""
+    on, off = shaped_env(1.0, gamma), shaped_env(0.0, gamma)
+    _, state = on.reset(jax.random.key(0))
+    state = state._replace(heading_deg=state.heading_deg.at[0].set(0.0))
+    a = jnp.zeros((on.num_agents, 4), jnp.int32).at[0].set(jnp.array(action))
+    k = jax.random.key(1)
+    return float(on.step(k, state, a)[2][0] - off.step(k, state, a)[2][0])
+
+
+def test_progress_sign():
+    assert shaping_of([1, 0, 0, 0]) > 0              # forward = toward the flag
+    assert shaping_of([2, 0, 0, 0]) < 0              # backward = away
+
+
+def test_progress_telescopes_with_gamma_one():
+    on, off = shaped_env(1.0, 1.0), shaped_env(0.0, 1.0)
+    _, state = on.reset(jax.random.key(0))
+    target = on._progress_target(state)              # far from the flag: no pickup in 30 steps
+    phi_start = on._potential(state.pos, target)[0]
+    total, key = 0.0, jax.random.key(1)
+    for _ in range(30):
+        key, ka, ks = jax.random.split(key, 3)
+        a = jax.random.randint(ka, (on.num_agents, 4), 0, jnp.array(on.action_dims))
+        _, new_state, r_on, *_ = on.step(ks, state, a)
+        r_off = off.step(ks, state, a)[2]
+        total += float(r_on[0] - r_off[0])
+        state = new_state
+    phi_end = on._potential(state.pos, target)[0]
+    np.testing.assert_allclose(total, phi_end - phi_start, atol=1e-4)

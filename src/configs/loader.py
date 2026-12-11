@@ -41,16 +41,46 @@ def _build(cls, data, path):
         raise ConfigError(f"{path}: missing keys {sorted(missing)}")
     return cls(**{name: _convert(tp, data[name], f"{path}.{name}") for name, tp in hints.items()})
 
-def load_all(config_dir) -> Configs:
+def _read_yaml(path):
+    with open(path, encoding="utf-8") as f:
+        return yaml.safe_load(f)
+
+def from_dict(raw: dict) -> Configs:
+
+    hints = typing.get_type_hints(Configs)
+    unknown = raw.keys() - hints.keys()
+    if unknown:
+        raise ConfigError(f"unknown config sections {sorted(unknown)}")
+    return Configs(**{name: _build(cls, raw.get(name), name) for name, cls in hints.items()})
+
+def load_all(config_dir, experiment: str | None = None) -> Configs:
+    """Base configs/*.yaml, optionally overlaid with configs/experiments/<experiment>.yaml."""
     config_dir = Path(config_dir)
-    sections = {}
-    for name, cls in typing.get_type_hints(Configs).items():
-        with open(config_dir / f"{name}.yaml", encoding="utf-8") as f:
-            sections[name] = _build(cls, yaml.safe_load(f), name)
-    
-    return Configs(**sections)
+    raw = {name: _read_yaml(config_dir / f"{name}.yaml") for name in typing.get_type_hints(Configs)}
+    if experiment is not None:
+        exp_dir = config_dir / "experiments"
+        path = exp_dir / f"{experiment}.yaml"
+        if not path.exists():
+            available = sorted(p.stem for p in exp_dir.glob("*.yaml"))
+            raise ConfigError(f"experiment {experiment!r} not found in {exp_dir}, available: {available}")
+        raw = deep_merge(raw, _read_yaml(path) or {})
+    return from_dict(raw)
 
 def require(value, name):
     if value is None:
         raise ConfigError(f"{name}: pending decision (null), must be set before use")
     return value
+
+def deep_merge(base: dict, override: dict) -> dict:
+    out = dict(base)
+    for k, v in override.items():
+        if isinstance(out.get(k), dict) and isinstance(v, dict):
+            out[k] = deep_merge(out[k], v)
+        else:
+            out[k] = v
+    
+    return out
+
+def to_dict(cfg: Configs) -> dict:
+    """Configs -> plain nested dict (YAML/JSON friendly) of the fully resolved config."""
+    return dataclasses.asdict(cfg)

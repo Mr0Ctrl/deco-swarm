@@ -9,7 +9,7 @@ from src.sim.kinematics import decode_actions, integrate
 from src.sim.laser import respawn, tag
 from src.sim.raycast import RAY_FEATURES, cast_rays, flag_visibility, ray_features
 from src.sim.rules import apply_rules
-from src.sim.state import HOME, EnvState, agent_team, carrying_mask, initial_state, no_events
+from src.sim.state import BLUE, HOME, RED, EnvState, agent_team, carrying_mask, initial_state, no_events
 
 # self state: prev action (4), carrying, own flag home, enemy flag home, in own base, cooldown
 NUM_SELF = 9
@@ -33,7 +33,12 @@ class CTFEnv:
             raise ConfigError("agent.tagger.hits_to_tag: only 1 (single-hit tagging) is implemented")
         # respawn point: agent i of a team always comes back at that team's spawn i (C4)
         slot = jnp.arange(self.num_agents) % self.team_size
-        self.home_pose = arena.spawns[self.team, slot]                          # (N, 3)
+        self.home_pose = arena.spawns[self.team, slot] # (N, 3)
+        ep = cfg.environment.episode
+        if ep.opponents not in ("active", "none"):
+            raise ConfigError(f"environment.episode.opponents: expected 'active' | 'none' got {ep.opponents!r}")
+        # agents taking part in the match; the rest stay dead forever (1v0 tasks)
+        self.in_play = (self.team == RED) | (ep.opponents == "active") # (N,) bool
 
     # reset
     def reset(self, key):
@@ -44,7 +49,7 @@ class CTFEnv:
             idx = jnp.argsort(score)[: self.team_size]
             pos.append(self.arena.spawns[t, idx, :2])
             heading.append(self.arena.spawns[t, idx, 2])
-        state = initial_state(jnp.concatenate(pos), jnp.concatenate(heading), self.arena.flag_stand)
+        state = initial_state(jnp.concatenate(pos), jnp.concatenate(heading), self.arena.flag_stand)._replace(alive=self.in_play)
         return self.get_obs(state), state
     
     # step
@@ -56,10 +61,10 @@ class CTFEnv:
         if tagger.enabled: # static config: with the laser off nobody dies, so skip it all
             state = state._replace(tag_cooldown=jnp.maximum(state.tag_cooldown - self.dt, 0.0))
             state = respawn(state, self.home_pose, self.dt)
+            state = state._replace(alive=state.alive & self.in_play)
 
         pos, heading = integrate(state.pos, state.heading_deg, actions, state.alive, body, self.dt)
-        pos, wall_hit = collide(pos, state.alive, body.radius_m, a.segments, a.segment_mask,
-                                self.cfg.simulation.physics.collision_iterations)
+        pos, wall_hit = collide(pos, state.alive, body.radius_m, a.segments, a.segment_mask, self.cfg.simulation.physics.collision_iterations)
         state = state._replace(pos=pos, heading_deg=heading)
 
         new_ev = no_events(self.num_agents)._replace(collided=wall_hit)
@@ -82,6 +87,8 @@ class CTFEnv:
         Either one auto-resets the env inside this step; info holds the values before the reset.
         """
         n = self.num_agents
+        target = self._progress_target(state) # fixed for the whole step (no jump on pickup)
+        phi0, alive0 = self._potential(state.pos, target), state.alive
         state = state._replace(beam_fired=jnp.zeros(n, bool), beam_end=state.pos) # beams of this step only
         (state, _, ev), _ = jax.lax.scan(self._tick, (state, actions, no_events(n)), None, length=self.cfg.environment.episode.action_repeat)
         state = state._replace(step=state.step + 1, prev_action=actions.astype(jnp.int32))
@@ -89,6 +96,9 @@ class CTFEnv:
         terminated, truncated = self._is_over(state)
         done = terminated | truncated
         reward = self._reward(state, ev, done)
+        phi1 = self._potential(state.pos, target) # before auto-reset
+        shaping = self.cfg.environment.rewards.progress_weight * (self.cfg.train.ppo.gamma * phi1 - phi0)
+        reward = reward + jnp.where(alive0 & state.alive, shaping, 0.0) # 0 for dead / passive agents
         info = {"events": ev, "score": state.score} # values before auto-reset
 
         # auto-reset: finished episodes continue from a fresh state
@@ -144,3 +154,16 @@ class CTFEnv:
             jnp.clip(state.tag_cooldown / cfg.agent.tagger.cooldown_s, 0.0, 1.0),
         ], axis=-1)
         return jnp.concatenate([rays, selfs], axis=-1).astype(f32)
+    
+    def _progress_target(self, state):
+        """(N, 2) target per agent: enemy flag if not carrying, own base if carrying."""
+        carrying = carrying_mask(state.flag_state, state.flag_carrier, self.num_agents)
+        enemy_flag = state.flag_pos[1 - self.team]
+        own_base = self.arena.base[self.team, :2]
+        return jnp.where(carrying[:, None], own_base, enemy_flag)
+    
+    def _potential(self, pos, target):
+        """Phi = -distance / map diagonal, in [-1, 0]."""
+        return -jnp.linalg.norm(pos - target, axis=-1) / jnp.linalg.norm(self.arena.size)
+
+
