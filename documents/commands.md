@@ -45,6 +45,7 @@ uv run python scripts/play.py --map ctf_open                    # different map
 uv run python scripts/play.py --mode random                     # all agents act randomly while you watch
 uv run python scripts/play.py --mode random --laser             # laser enabled
 uv run python scripts/play.py --team-size 3 --agent 2           # 3v3, control red_2
+uv run python scripts/play.py --exp f2_1v0_mlp --map ctf_open   # experiment config (1v0, no opponents)
 ```
 
 **Options**

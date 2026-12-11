@@ -2,6 +2,7 @@
 
     uv run python scripts/play.py --map ctf_pillars --mode human
     uv run python scripts/play.py --mode random --laser --team-size 3
+    uv run python scripts/play.py --exp f2_1v0_mlp --map ctf_open
 
 Controls: W/S forward/back, A/D strafe, Q/E or arrows turn, Space fire (with --laser),
 Tab next agent, C follow, F1 rays, F2 reset, mouse wheel zoom, right-drag pan, Esc quit.
@@ -64,9 +65,10 @@ def main(argv=None) -> None:
     parser.add_argument("--laser", action="store_true", help="enable the laser even if the config disables it")
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--max-frames", type=int, default=0, help="0 = run until closed")
+    parser.add_argument("--exp", default=None, help="experiment in configs/experiments/ (overrides base configs)")
     args = parser.parse_args(argv)
 
-    base_cfg = load_all(ROOT / "configs")
+    base_cfg = load_all(ROOT / "configs", experiment=args.exp)
     team_size = args.team_size or base_cfg.environment.episode.team_size
     cfg = make_configs(base_cfg, team_size, args.laser)
     arena = compile_arena(ROOT / "configs" / "maps" / f"{args.map}.yaml", cfg.simulation.physics)
