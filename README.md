@@ -26,6 +26,7 @@ uv run python scripts/play.py --exp f2_1v0_mlp --map ctf_open   # play an experi
 
 ```bash
 uv run python scripts/train.py --exp f2_1v0_mlp --map ctf_open    # new run: 1v0 flag-to-base, MLP policy
+uv run python scripts/train.py --exp f2_1v0_curriculum --curriculum nav_1v0   # map curriculum (easy -> hard)
 uv run python scripts/train.py --resume runs/<run>                 # continue from the last checkpoint
 uv run tensorboard --logdir runs/                                  # live curves at http://localhost:6006
 uv run python scripts/play.py --policy runs/<run> [--greedy]     # watch the trained agent (H: take over)

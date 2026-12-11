@@ -38,11 +38,11 @@ def load_run_config(run_dir):
 class MetricLogger:
     """log(env_step, metrics) -> TensorBoard scalars + one CSV row. Appends on resume."""
 
-    def __init__(self, run_dir):
+    def __init__(self, run_dir, csv_name="metrics.csv"):
         from tensorboardX import SummaryWriter   # imported here so the rest of the module needs no TB
         self.run_dir = Path(run_dir)
-        self.tb = SummaryWriter(str(self.run_dir / "tb"))
-        self.csv_path = self.run_dir / "metrics.csv"
+        self.tb = SummaryWriter(str(self.run_dir / "tb"), filename_suffix=f".{Path(csv_name).stem}")
+        self.csv_path = self.run_dir / csv_name
         self._fields = None
         if self.csv_path.exists():                                       # resuming: keep the header
             with open(self.csv_path, encoding="utf-8") as f:

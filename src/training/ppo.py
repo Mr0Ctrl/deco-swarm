@@ -96,6 +96,7 @@ def make_train(train_cfg, env) -> Trainer:
     net = make_model(train_cfg.model, action_dims)
     in_play = jnp.asarray(getattr(env, "in_play", jnp.ones(N, bool)), bool)   # (N,) passive agents -> False
     valid = jnp.tile(in_play, E)                                                # (B,) env-major like reshape(B)
+    num_maps = getattr(env, "num_maps", 0)                                      # 0: env without maps (toy)
 
     grad_steps = num_updates * ppo.update_epochs * ppo.num_minibatches
     lr = optax.linear_schedule(ppo.lr, 0.0, max(grad_steps, 1)) if ppo.anneal_lr else ppo.lr
@@ -124,6 +125,8 @@ def make_train(train_cfg, env) -> Trainer:
         tr = Transition(obs, action, log_prob, value, reward.reshape(B), done, valid)
         ep = {k: info[k] for k in ("returned_episode", "returned_episode_return",
                                    "returned_episode_length", "success")}
+        if num_maps:
+            ep["map_id"] = info["map_id"]                                        # map of the finished episode
         return RunnerState(runner.train_state, env_state, next_obs, key), (tr, ep)
 
     def rollout(runner):
@@ -156,7 +159,13 @@ def make_train(train_cfg, env) -> Trainer:
         per_agent = ended[..., None] & in_play                                   # (T, E, N)
         n_ep = jnp.sum(ended)
         safe = lambda total, count: total / jnp.maximum(count, 1)
+        per_map = {}
+        if num_maps:   # (M,) counts for the curriculum; train.py takes them out before logging
+            on_map = jax.nn.one_hot(ep["map_id"], num_maps) * ended[..., None]   # (T, E, M)
+            per_map = {"map_episodes": on_map.sum((0, 1)),
+                       "map_successes": (on_map * ep["success"][..., None]).sum((0, 1))}
         return {
+            **per_map,
             "episodes": n_ep,
             "return": safe(jnp.sum(jnp.where(per_agent, ep["returned_episode_return"], 0.0)), jnp.sum(per_agent)),
             "success_rate": safe(jnp.sum(ep["success"] & ended), n_ep),

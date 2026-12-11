@@ -1,7 +1,9 @@
 """Train a policy with PPO. One chunk = train.log.updates_per_chunk updates in one jit call;
-after each chunk: log (TensorBoard + metrics.csv), checkpoint, console line. curves.png at the end.
+after each chunk: log (TensorBoard + metrics.csv), evaluate held-out maps, maybe advance the
+curriculum stage, checkpoint, console line. curves.png (+ curriculum.png) at the end.
 
-    uv run python scripts/train.py --exp f2_1v0_mlp --map ctf_open
+    uv run python scripts/train.py --exp f2_1v0_mlp --map ctf_open                  # one map
+    uv run python scripts/train.py --exp f2_1v0_curriculum --curriculum nav_1v0     # map curriculum
     uv run python scripts/train.py --resume runs/<run>            # continue from the last checkpoint
     uv run tensorboard --logdir runs/                             # live curves
 """
@@ -17,50 +19,72 @@ if str(ROOT) not in sys.path:
 
 import jax
 import numpy as np
+import yaml
 
-from src.configs import compile_arena, load_all
+from src.configs import load_all
 from src.envs import CTFEnv
 from src.training.checkpoint import load_checkpoint, load_meta, save_checkpoint
+from src.training.curriculum import (compile_maps, curriculum_from_dict, load_curriculum, make_evaluator,
+                                     set_map_probs, short_name, single_map)
 from src.training.ppo import make_train
 from src.training.run_log import MetricLogger, load_run_config, make_run_dir, plot_metrics
+
+MAPS = ROOT / "configs" / "maps"
 
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description="DECO-SWARM PPO training")
     ap.add_argument("--exp", help="experiment in configs/experiments/ (new run)")
-    ap.add_argument("--map", default="ctf_open", help="file in configs/maps/ without .yaml (new run)")
+    ap.add_argument("--map", help="file in configs/maps/ without .yaml (new single-map run, default ctf_open)")
+    ap.add_argument("--curriculum", help="file in configs/curricula/ without .yaml (new curriculum run)")
     ap.add_argument("--seed", type=int, default=0)
-    ap.add_argument("--resume", help="run folder to continue (config, map and seed come from it)")
+    ap.add_argument("--resume", help="run folder to continue (config, maps, stage and seed come from it)")
     ap.add_argument("--runs-dir", default=str(ROOT / "runs"))
     ap.add_argument("--max-chunks", type=int, default=0, help="stop after this many chunks (0 = until the end)")
     args = ap.parse_args(argv)
     if bool(args.exp) == bool(args.resume):
         ap.error("give exactly one of --exp (new run) or --resume (continue a run)")
+    if args.map and args.curriculum:
+        ap.error("give --map or --curriculum, not both")
 
+    stage = 0
     if args.resume:
         run_dir = Path(args.resume)
         cfg = load_run_config(run_dir)                       # the run's own config, not today's files
         meta = load_meta(run_dir / "ckpt")
-        exp, map_name, seed = meta["exp"], meta["map"], meta["seed"]
+        exp, seed = meta["exp"], meta["seed"]
+        curr = curriculum_from_dict(meta["curriculum"]) if "curriculum" in meta else single_map(meta["map"])
+        stage = meta.get("stage", 0)
     else:
-        exp, map_name, seed = args.exp, args.map, args.seed
+        exp, seed = args.exp, args.seed
         cfg = load_all(ROOT / "configs", experiment=exp)
+        curr = (load_curriculum(ROOT / "configs" / "curricula" / f"{args.curriculum}.yaml") if args.curriculum
+                else single_map(args.map or "ctf_open"))
         run_dir = make_run_dir(args.runs_dir, exp, cfg)
+        (run_dir / "curriculum.yaml").write_text(yaml.safe_dump(curr.to_dict(), sort_keys=False))
 
-    arena = compile_arena(ROOT / "configs" / "maps" / f"{map_name}.yaml", cfg.simulation.physics)
-    trainer = make_train(cfg.train, CTFEnv(cfg, arena))
+    env = CTFEnv(cfg, compile_maps(curr, MAPS, cfg.simulation.physics), map_probs=curr.probs(stage))
+    trainer = make_train(cfg.train, env)
     runner = trainer.init(jax.random.key(seed))
     update = 0
     if args.resume:
         runner, meta = load_checkpoint(run_dir / "ckpt", runner)
         update = meta["update"]
+    runner = set_map_probs(runner, curr.probs(stage))
+
+    eval_maps = curr.eval_maps
+    evaluate = (make_evaluator(env, runner.train_state.apply_fn, curr.ids(eval_maps), curr.eval_envs)
+                if eval_maps else None)
+    eval_key = jax.random.key(seed + 1_000_003)
 
     ppo, per_chunk = cfg.train.ppo, cfg.train.log.updates_per_chunk
     steps_per_update = ppo.num_envs * ppo.num_steps
     total_chunks = math.ceil(trainer.num_updates / per_chunk)
     logger = MetricLogger(run_dir)
-    print(f"run: {run_dir}\nexp={exp} map={map_name} seed={seed} | {trainer.num_updates} updates "
+    curr_logger = MetricLogger(run_dir, "curriculum.csv")
+    print(f"run: {run_dir}\nexp={exp} seed={seed} | {trainer.num_updates} updates "
           f"= {total_chunks} chunks x {per_chunk} | {steps_per_update} env steps per update")
+    print(f"stages: {' -> '.join(s.name for s in curr.stages)} | now: {stage} ({curr.stages[stage].name})")
 
     chunks_done = 0
     try:
@@ -70,21 +94,47 @@ def main(argv=None):
             metrics = jax.device_get(metrics)                # waits for the GPU; dict of (per_chunk,) arrays
             dt = time.time() - t0
             sps = per_chunk * steps_per_update / dt          # first chunk includes compile time
+            map_eps, map_succ = metrics.pop("map_episodes"), metrics.pop("map_successes")   # (per_chunk, M)
             for i in range(per_chunk):
                 row = {k: v[i] for k, v in metrics.items()}
-                row["sps"] = sps
+                row["sps"], row["stage"] = sps, stage
                 logger.log((update + i + 1) * steps_per_update, row)
             update += per_chunk
             env_steps = update * steps_per_update
+
+            # ---- curriculum: success per map (last half of the chunk), held-out eval, advance ----
+            recent = slice(per_chunk // 2, None)
+            eps, succ = map_eps[recent].sum(0), map_succ[recent].sum(0)
+            stage_rate, stage_eps = curr.stage_success(stage, eps, succ)
+            eval_rates = {}
+            if evaluate is not None:
+                eval_key, k = jax.random.split(eval_key)
+                eval_rates = dict(zip(eval_maps, np.asarray(evaluate(runner.train_state.params, k)).tolist()))
+            row = {"stage": stage, "stage_success": stage_rate}
+            row.update({f"train/{short_name(m)}": (succ[i] / eps[i] if eps[i] else math.nan)
+                        for i, m in enumerate(curr.maps) if m not in eval_maps})
+            row.update({f"eval/{short_name(m)}": r for m, r in eval_rates.items()})
+            curr_logger.log(env_steps, row)
+            advanced = curr.ready_to_advance(stage, stage_rate, stage_eps, eval_rates)
+            if advanced:
+                stage += 1
+                runner = set_map_probs(runner, curr.probs(stage))
+
             save_checkpoint(run_dir / "ckpt", runner, update=update, env_steps=env_steps, cfg=cfg,
-                            extra={"exp": exp, "map": map_name, "seed": seed})
+                            extra={"exp": exp, "map": curr.stages[stage].train[0], "seed": seed,
+                                   "curriculum": curr.to_dict(), "stage": stage})
 
             ended = metrics["episodes"] > 0
             last = lambda k: float(metrics[k][ended][-1]) if ended.any() else float("nan")
+            evals = " ".join(f"{short_name(m)} {r:.2f}" for m, r in eval_rates.items())
             print(f"[{update // per_chunk:>4}/{total_chunks}] steps {env_steps / 1e6:7.2f}M | "
+                  f"stage {stage if not advanced else stage - 1} {stage_rate:5.2f} | "
                   f"success {last('success_rate'):5.2f} | return {last('return'):7.2f} | "
                   f"ep_len {last('ep_len'):6.1f} | entropy {float(metrics['entropy'][-1]):5.2f} | "
-                  f"kl {float(metrics['approx_kl'][-1]):.4f} | {sps / 1e3:6.1f}k SPS")
+                  f"kl {float(metrics['approx_kl'][-1]):.4f} | {sps / 1e3:6.1f}k SPS"
+                  + (f" | eval {evals}" if evals else ""))
+            if advanced:
+                print(f">>> stage {stage}: {curr.stages[stage].name} ({', '.join(curr.stages[stage].train)})")
             chunks_done += 1
             if args.max_chunks and chunks_done >= args.max_chunks:
                 break
@@ -92,8 +142,13 @@ def main(argv=None):
         print("interrupted: the last finished chunk is checkpointed, continue with --resume")
     finally:
         logger.close()
+        curr_logger.close()
         if (run_dir / "metrics.csv").exists():
             print("curves:", plot_metrics(run_dir / "metrics.csv"))
+        if len(curr.stages) > 1 and (run_dir / "curriculum.csv").exists():
+            keys = ["stage", "stage_success", *[f"train/{short_name(m)}" for m in curr.maps if m not in eval_maps],
+                    *[f"eval/{short_name(m)}" for m in eval_maps]]
+            print("curriculum:", plot_metrics(run_dir / "curriculum.csv", run_dir / "curriculum.png", keys=keys))
 
 
 if __name__ == "__main__":

@@ -161,6 +161,7 @@ EOF
 ```bash
 uv run python scripts/train.py --exp f2_1v0_mlp --map ctf_open     # new run: 1v0 task, MLP model
 uv run python scripts/train.py --exp f2_1v0_mlp --map ctf_open --seed 1 --max-chunks 2   # short try
+uv run python scripts/train.py --exp f2_1v0_curriculum --curriculum nav_1v0   # map curriculum, easy -> hard
 uv run python scripts/train.py --resume runs/<run>                  # continue from the last checkpoint
 uv run tensorboard --logdir runs/                                   # live curves at http://localhost:6006
 ```
@@ -178,11 +179,18 @@ uv run tensorboard --logdir runs/                                   # live curve
   - `return`, `success_rate`, `ep_len`: blank when no episode ended in that update
   - `entropy`, `loss/*`, `approx_kl`, `clip_frac`
   - `sps`: env steps per second; the first chunk includes compile time
+- **Curriculum** (`--curriculum <name>` = `configs/curricula/<name>.yaml`):
+  - Stages of maps, easy -> hard. Each env draws its next map on reset: `1 - replay` on the current stage's training maps, `replay` on earlier stages' maps.
+  - Held-out `eval` maps are never trained on. After every chunk each one is played for `eval_envs` episodes (sampled actions).
+  - Stage `k -> k+1` when training success on stage `k` (last half of the chunk, at least `min_episodes`) **and** every eval map of stage `k` reach `advance_at`.
+  - The current stage is saved in the checkpoint, so `--resume` continues there. Extra outputs: `curriculum.yaml`, `curriculum.csv` (stage, per-map train success `train/<map>`, `eval/<map>`), `curriculum.png`.
+  - A plain `--map` run is a one-stage curriculum internally.
 - Code:
   - `src/training/ppo.py` (`make_train`)
+  - `src/training/curriculum.py` (stages, map probabilities, held-out eval)
   - `src/training/run_log.py` (run folder, TensorBoard, CSV, plot)
   - `src/training/checkpoint.py`
-- Tests: `uv run pytest tests/test_ppo.py tests/test_checkpoint.py`.
+- Tests: `uv run pytest tests/test_ppo.py tests/test_checkpoint.py tests/test_curriculum.py`.
 - Phase 2 gate: **≥90% success** on `ctf_pillars` 1v0 with the GRU model.
 
 ## 7. Testing a Trained Agent

@@ -192,8 +192,9 @@ def test_progress_sign():
 def test_progress_telescopes_with_gamma_one():
     on, off = shaped_env(1.0, 1.0), shaped_env(0.0, 1.0)
     _, state = on.reset(jax.random.key(0))
-    target = on._progress_target(state)              # far from the flag: no pickup in 30 steps
-    phi_start = on._potential(state.pos, target)[0]
+    arena = on.arena_of(state)
+    target = on._progress_target(state, arena)       # far from the flag: no pickup in 30 steps
+    phi_start = on._potential(state.pos, target, arena)[0]
     total, key = 0.0, jax.random.key(1)
     for _ in range(30):
         key, ka, ks = jax.random.split(key, 3)
@@ -202,5 +203,5 @@ def test_progress_telescopes_with_gamma_one():
         r_off = off.step(ks, state, a)[2]
         total += float(r_on[0] - r_off[0])
         state = new_state
-    phi_end = on._potential(state.pos, target)[0]
+    phi_end = on._potential(state.pos, target, arena)[0]
     np.testing.assert_allclose(total, phi_end - phi_start, atol=1e-4)
