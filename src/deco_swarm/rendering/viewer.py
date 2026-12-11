@@ -12,6 +12,7 @@ BASE_COLORS = [(90, 35, 35), (35, 50, 95)]
 SOLID_COLORS = {WALL: (120, 120, 120), ALLY: (80, 220, 80), ENEMY: (255, 150, 0)}
 FLAG_COLORS = {OWN: (255, 255, 0), OPP: (255, 0, 255)}
 BASE_COLORS_RAY = {OWN: (0, 200, 200), OPP: (200, 0, 200)}
+MISS_COLOR = (60, 60, 70)                            # ray hit nothing within max range
 
 
 class Viewer:
@@ -72,9 +73,9 @@ class Viewer:
             for r, th in enumerate(ang):
                 u = np.array([np.cos(th), np.sin(th)])
                 c = int(hits.solid_cls[selected, r])
-                if c != NONE:                                             # solid layer: line
-                    end = o + hits.solid_dist[selected, r] * u
-                    pygame.draw.line(scr, SOLID_COLORS[c], self.to_screen(o), self.to_screen(end), 1)
+                end = o + hits.solid_dist[selected, r] * u                # solid layer: line (miss -> max range)
+                color = SOLID_COLORS[c] if c != NONE else MISS_COLOR
+                pygame.draw.line(scr, color, self.to_screen(o), self.to_screen(end), 1)
                 for cls, dist, colors in ((hits.flag_cls, hits.flag_dist, FLAG_COLORS),
                                           (hits.base_cls, hits.base_dist, BASE_COLORS_RAY)):
                     c = int(cls[selected, r])
