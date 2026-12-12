@@ -19,7 +19,7 @@ import yaml
 from src.configs import ConfigError, compile_arena
 from src.models import MultiCategorical
 
-TOP_KEYS = {"advance_at", "replay", "min_episodes", "eval_envs", "stages"}
+TOP_KEYS = {"advance_at", "replay", "min_episodes", "eval_envs", "max_chunks_per_stage", "stages"}
 STAGE_KEYS = {"name", "train", "eval"}
 
 
@@ -37,6 +37,7 @@ class Curriculum:
     replay: float = 0.25
     min_episodes: int = 500
     eval_envs: int = 64
+    max_chunks_per_stage: int = 0   # > 0: move on after this many chunks even if the gate is not met
 
     def __post_init__(self):
         if not self.stages or any(not s.train for s in self.stages):
@@ -79,9 +80,18 @@ class Curriculum:
         n = float(np.sum(np.asarray(map_episodes)[ids]))
         return (float(np.sum(np.asarray(map_successes)[ids])) / n if n else float("nan")), n
 
-    def ready_to_advance(self, stage: int, train_rate: float, train_episodes: float, eval_rates: dict) -> bool:
-        """eval_rates: {eval map: success}. False on the last stage."""
-        if stage >= len(self.stages) - 1 or train_episodes < self.min_episodes:
+    def ready_to_advance(self, stage: int, train_rate: float, train_episodes: float, eval_rates: dict,
+                         chunks_in_stage: int = 0) -> bool:
+        """eval_rates: {eval map: success}. chunks_in_stage: chunks trained on this stage so far.
+
+        True when training success and every eval map of the stage reach advance_at, or when the
+        stage has used up max_chunks_per_stage (so a too-hard eval map can't stall the run). False on the last stage.
+        """
+        if stage >= len(self.stages) - 1:
+            return False
+        if self.max_chunks_per_stage and chunks_in_stage >= self.max_chunks_per_stage:
+            return True
+        if train_episodes < self.min_episodes:
             return False
         if not train_rate >= self.advance_at:            # also False for nan
             return False

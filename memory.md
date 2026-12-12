@@ -180,7 +180,63 @@ _Last updated: 2026-12-11_
   - 2.7.1+2.7.2 given: `src/models/rnn.py` (`ScannedRNN` nn.scan GRU with reset; `split_obs`; `Encoder` Conv1D 32 k5 VALID ×2 + self Dense64 → Dense256, `num_rays=0` for toy; `RecurrentActorCritic(carry, (obs, resets)) -> carry, logits, value`, time-major, shared trunk; `initial_carry`), `make_model(..., num_rays=90)` with kind `gru`, `tests/test_rnn.py` (5) + one make_model assert.
   - 2.7.1+2.7.2 written by the user; Claude fixed `resets[: None]` → `resets[:, None]` on request. 11 passed.
   - 2.7.3+2.7.4 given in chat (verified on a scratchpad copy, 154 passed): `Transition.reset`, `RunnerState.hstate/last_done`, `act_step`/`forward`/`loss_fn(..., hstate0=None)`, `ppo_loss(params, forward, ...)`, minibatches over sequences (B axis) with `init_hstate`, GAE bootstrap via `act_step`, checkpoint saves hstate/last_done, `CTFEnv.num_rays`, toy `hide_target` (GRU 1.00 vs MLP 0.68), 5 GRU tests in test_ppo.
-  - Next: 2.7.5 `f2_1v0_gru.yaml` + GRU curriculum run; 2.8.2 GRU in policy.py/play.py.
+  - The user committed 2.7.1–2.7.2 (`d6439aa`). The user then asked Claude to implement the rest (2026-12-12):
+    - 2.7.3–2.7.4 applied from the prototype.
+    - `Trainer` gained `act_step` and `initial_hstate`. `make_evaluator(env, act_step, initial_hstate, ids, n)` is model-agnostic and carries GRU memory.
+    - 2.8.2: `Policy.recurrent`, `initial_hstate(policy, n)`, `make_act(...)(params, hstate, obs, reset, key) -> hstate, action, value, probs`. `play.py` carries memory and wipes it on new match / F2.
+    - `configs/experiments/f2_1v0_gru.yaml`: 60M steps, `num_minibatches: 8` (4 → OOM 6.3 GiB on the 8 GB GPU).
+    - Tests: GRU policy test, GRU evaluator test. Full suite: 156 passed. commands.md §6/§7 and README updated. Not committed.
+    - GRU smoke (2 chunks): ~38k SPS (MLP ~236k). Stage 0 success 1.0 at 13M; eval diamond 0.00 at that point.
+    - Possible speedup later: skip passive agents in 1v0 (B is half dead rows).
+  - **GRU curriculum run done** (`runs/20261212-145420_f2_1v0_gru`, 65.5M steps, 26 min, ~43k SPS). **Phase 2 gate passed:** all maps 1.00, incl. ctf_pillars and eval diamond.
+    - Stages: 0→1 at 13.1M, 1→2 at 19.7M (MLP: 6.6M / 13.1M). Eval diamond 0.02 at 13.1M (overfit the open map first), 1.00 after stage 1.
+    - Median ep_len vs MLP curriculum: equal or tighter on trained maps, but eval diamond 152 vs 127 (p90 172). The user saw "unnecessary wandering" on one map, likely the diamond.
+    - XLA remat/bfc warnings (171/260 GiB estimate) are harmless but may cost speed; not investigated.
+    - Bug found (pre-existing, train.py): it runs whole chunks past num_updates (500 vs 457). lr is already 0 there (kl ~2e-8), so ~5.5M steps are wasted. Fix suggested, not applied.
+  - Dead-end test map `configs/maps/stage4_deadends/s4_eval_center_trap.yaml` (central divider + 9x7 m pocket on the base→flag line).
+    - Results (success / median len): MLP curriculum 1.00 / 163, GRU 0.73 / 340, pillars-only 0.28, open-only 0.00.
+    - Explanation: no training map needed memory.
+  - **Dead-end training added by Claude at the user's request (2026-12-12):**
+    - `src/configs/mapgen.py` + `scripts/generate_maps.py`: random rotate_180 maps from pockets (3.5–6 × 5–9 m), a trap on the base→flag line opening to the own base, a centre divider (+arms), and walls; ≥3 m clearance; deterministic per seed.
+    - 16 maps `s4_gen_00..15` (seed 0..15).
+    - `nav_1v0` gained stage 3 `dead_ends` (train 16 gen maps, eval center_trap).
+    - `f2_1v0_gru` total 150M.
+    - Chunk overshoot fixed in `make_train`: `num_updates` rounded up to whole chunks (+ test).
+    - `tests/test_maps.py`: all maps compile and are BFS-reachable; the generator is reproducible; gap ≥3 m.
+    - Full suite 198 passed. Smoke: 23 chunks × 50 = 150.7M, ~36k SPS. Not committed.
+  - **v2 runs done (4-stage nav_1v0):** MLP `runs/20261212-203636_f2_1v0_curriculum` (~250k SPS), GRU `runs/20261212-204854_f2_1v0_gru` (~40k SPS). Both reach stage 3 (MLP at ~26M, GRU at ~33M); both evals 1.00.
+    - Claude evaluated them (128 episodes/map) on old maps, 16 gen maps, center_trap, and 8 fresh generated maps (seeds 100–107, scratchpad).
+      - success: v1 MLP 0.91/0.96 on gen/fresh, v1 GRU 0.52/0.53, v2 MLP 1.00/0.994, v2 GRU 1.00/0.999.
+      - median steps on center_trap: v2 GRU 121, MLP 130.
+      - Takeaway: dead-end training fixed the GRU (0.52 → 1.00). The GRU is only slightly better than the MLP; these dead ends are still solvable without memory. Harder maps (deeper/nested pockets, exits out of sight) are needed to show the GRU's value.
+    - Fixed `generate_maps.py` crashing when printing an `--out` path outside the repo.
+  - Claude added Runs 4–6, the center_trap table, the generator, and the fresh-map matrix to `documents/notes/phase2_experiments.md`.
+  - **Session ended 2026-12-12:** the user commits everything (2.7.3–2.8.2, maps/generator, curriculum stage 3, docs) and opens the PR `mozkaya_new` → `integration`.
+  - The user committed `1b19441` (GRU + maps + training).
+  - **PR #4 (friend's maps) merged into `origin/main`**, not yet into `mozkaya_new`.
+    - New maps: stage2_multi s201–s205, stage3_corridors s301–s305, stage4_deadends s401–s405.
+    - Renames: s1_* → s101–s105; the old s1_center_box became stage2 s204_twin_blocks, plus a new s101_center_box.
+    - `compile_arena` supports `mirror_x` symmetry (used by s101).
+    - Claude simulated the merge on a scratchpad copy: no git conflicts. Only `test_nav_curriculum_loads_and_compiles` fails, because nav_1v0 uses old names. All new maps pass test_maps.
+    - User todo: `git pull origin main`, rename nav_1v0 stage 1 to s101–s104 + eval s105, fix the eval name in test_curriculum.
+  - **v2 models on the friend's maps** (success, MLP / GRU):
+    - stage1–2 ≈ 1.00 for both
+    - s301 0.01 / 0.19; s302 0.03 / 0.85; s303 0.99 / 0.86; s304 1 / 1; s305 0 / 0 (narrow ~2.5 m lanes)
+    - s401 0.21 / 0.04; s402 1 / 0.96; s403 0.68 / 0.18; s404 1 / 1; s405 1.00 / 0.57
+    - Real labyrinths (walls attached to the border, corridors, rooms) are not in training.
+  - **Claude merged `origin/main` into `mozkaya_new` at the user's request** (`1bf5a22`, clean; the user's uncommitted edits were kept).
+    - Fixed the user's nav_1v0 edit: a missing `- ` had merged stage 1 into stage 0.
+    - nav_1v0 is now 5 stages: open → single (s101–104 [s105]) → multi (s201–204 + pillars [s205]) → corridors (s301–304 [s305]) → dead_ends (s401–404 + 16 gen [s405, center_trap]).
+    - New `max_chunks_per_stage: 3` in Curriculum + train.py (`stage_chunks` in meta), so a too-hard eval can't stall the run; + test.
+    - New experiments `f2_1v0_mlp_short` / `f2_1v0_gru_short` (60M each). Full suite 216 passed. Not committed.
+    - The user wants to run the trainings themselves (to keep the models). Claude stopped its run and deleted the partial run dir. Short exps are now 20M steps, `updates_per_chunk: 10` (GRU ~10 min, MLP ~2 min); with `max_chunks_per_stage: 3` that is ≤3.9M per stage.
+  - **Short runs by the user (20M):** MLP `runs/20261212-222027_f2_1v0_mlp_short` (~2 min), GRU `runs/20261212-222253_f2_1v0_gru_short` (~9 min). Both reached stage 4.
+    - Claude's eval (success, MLP short / GRU short):
+      - s301 0.23 / 1.00; s302 0.00 / 1.00; s401 0.14 / 0.99; s403 0.91 / 1.00; s405 (eval) 0.84 / 0.98
+      - easy maps 1.00 for both; the GRU has a shorter median path everywhere
+    - **First clear GRU > MLP result** (corridor / labyrinth maps that need memory).
+    - s305 is 0 for all models: its doors are 2.0 m (map rule ≥2.5 m). The friend should widen them, or narrow-door maps should be added to training.
+  - Next: add the short-run results to the experiment log; commit (merge + 5-stage curriculum + max_chunks_per_stage + short exps); tell the friend about s305; then a longer GRU run or Phase 3.
 
 - The user does everything (code, files, git). Claude explains, reviews and answers, and acts only on explicit requests. This file is the one exception.
 - Go phase by phase. One commit per sub-phase, made by the user.

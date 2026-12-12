@@ -186,7 +186,13 @@ uv run tensorboard --logdir runs/                                   # live curve
   - Stage `k -> k+1` when training success on stage `k` (last half of the chunk, at least `min_episodes`) **and** every eval map of stage `k` reach `advance_at`.
   - The current stage is saved in the checkpoint, so `--resume` continues there. Extra outputs: `curriculum.yaml`, `curriculum.csv` (stage, per-map train success `train/<map>`, `eval/<map>`), `curriculum.png`.
   - A plain `--map` run is a one-stage curriculum internally.
-  - `nav_1v0` stages: `open` → `single_obstacle` (eval `s1_eval_diamond`) → `pillars` → `dead_ends` (16 generated maps, eval hand-made `s4_eval_center_trap`).
+  - `nav_1v0` stages (eval maps in brackets):
+    - `open`
+    - `single_obstacle` (s101–s104 [s105])
+    - `multi_obstacle` (s201–s204 + ctf_pillars [s205])
+    - `corridors` (s301–s304 [s305])
+    - `dead_ends` (s401–s404 + 16 generated [s405, s4_eval_center_trap])
+  - `max_chunks_per_stage`: move on after N chunks even if the gate is not met, so a too-hard eval map can't stall the run (logged as "time limit").
   - Dead-end maps are generated: `uv run python scripts/generate_maps.py [--count 16 --seed 0 --prefix s4_gen]` (`src/configs/mapgen.py`).
     - Each map is reproducible from the seed in its header.
     - Rules: rotate_180 symmetry, at least 3 m between walls, flags reachable.
