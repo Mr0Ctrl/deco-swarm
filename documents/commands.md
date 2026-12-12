@@ -162,6 +162,7 @@ EOF
 uv run python scripts/train.py --exp f2_1v0_mlp --map ctf_open     # new run: 1v0 task, MLP model
 uv run python scripts/train.py --exp f2_1v0_mlp --map ctf_open --seed 1 --max-chunks 2   # short try
 uv run python scripts/train.py --exp f2_1v0_curriculum --curriculum nav_1v0   # map curriculum, easy -> hard
+uv run python scripts/train.py --exp f2_1v0_gru --curriculum nav_1v0          # same with 1D-CNN + GRU memory
 uv run python scripts/train.py --resume runs/<run>                  # continue from the last checkpoint
 uv run tensorboard --logdir runs/                                   # live curves at http://localhost:6006
 ```
@@ -185,6 +186,17 @@ uv run tensorboard --logdir runs/                                   # live curve
   - Stage `k -> k+1` when training success on stage `k` (last half of the chunk, at least `min_episodes`) **and** every eval map of stage `k` reach `advance_at`.
   - The current stage is saved in the checkpoint, so `--resume` continues there. Extra outputs: `curriculum.yaml`, `curriculum.csv` (stage, per-map train success `train/<map>`, `eval/<map>`), `curriculum.png`.
   - A plain `--map` run is a one-stage curriculum internally.
+  - `nav_1v0` stages: `open` → `single_obstacle` (eval `s1_eval_diamond`) → `pillars` → `dead_ends` (16 generated maps, eval hand-made `s4_eval_center_trap`).
+  - Dead-end maps are generated: `uv run python scripts/generate_maps.py [--count 16 --seed 0 --prefix s4_gen]` (`src/configs/mapgen.py`).
+    - Each map is reproducible from the seed in its header.
+    - Rules: rotate_180 symmetry, at least 3 m between walls, flags reachable.
+    - `tests/test_maps.py` checks every map in `configs/maps/` (compiles + every spawn can reach the enemy flag).
+  - `total_timesteps` is rounded up to whole chunks, so the lr schedule ends exactly at the last update.
+- **Models** (`train.model.kind`):
+  - `mlp`: feed-forward, no memory, ~240k SPS.
+  - `gru`: 1D-CNN over the 90 rays + GRU memory (`src/models/rnn.py`), ~38k SPS on the RTX 4060 Laptop.
+    - Minibatches are whole 128-step sequences, re-run from the memory at the rollout start.
+    - `num_minibatches: 8` in `f2_1v0_gru.yaml`: 4 runs out of memory on an 8 GB GPU.
 - Code:
   - `src/training/ppo.py` (`make_train`)
   - `src/training/curriculum.py` (stages, map probabilities, held-out eval)
@@ -201,6 +213,7 @@ uv run python scripts/play.py --policy runs/<run> --greedy           # most like
 uv run python scripts/play.py --policy runs/<run> --map ctf_pillars  # same policy on another map
 ```
 
+- MLP and GRU runs both work. For a GRU the viewer carries each agent's memory and wipes it at every new match (`F2` too).
 - Config and map come from the run itself (`ckpt/latest.json`), so the viewer env matches training. `--exp` can't be combined with `--policy`; `--map` and `--team-size` can override.
 - All agents play using the policy (parameter sharing). `Tab` selects an agent, `H` hands it to the keyboard and back (mixed human + agent mode).
 - The HUD shows the selected agent's value estimate `V(s)`, its episode return, and the probability of each choice per action head (move / strafe / turn / fire).

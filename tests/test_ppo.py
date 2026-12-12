@@ -138,3 +138,67 @@ def test_ctf_1v0_smoke():
     assert valid[..., 0].all() and not valid[..., 1].any()  # passive Blue never in the loss
     _, metrics = tr.train_chunk(runner)
     assert finite(metrics)
+
+
+# ---- 2.7.3 / 2.7.4 recurrent PPO (GRU) ----
+def gru_cfg(**kw):
+    cfg = small_train_cfg(**kw)
+    return dataclasses.replace(cfg, model=dataclasses.replace(cfg.model, kind="gru"))
+
+
+def test_gru_rollout_carries_memory_and_reset_flags():
+    tr = make_train(gru_cfg(num_steps=64), ReachTargetEnv())
+    runner0 = tr.init(jax.random.key(0))
+    runner, traj, _ = jax.jit(tr.rollout)(runner0)
+    assert runner.hstate.shape == (8, 32) and traj.reset.shape == (64, 8)
+    # reset[t] is the done of the step before: obs[t] is the first frame of a new episode
+    np.testing.assert_array_equal(traj.reset[1:], traj.done[:-1])
+    np.testing.assert_array_equal(traj.reset[0], runner0.last_done)
+    np.testing.assert_array_equal(runner.last_done, traj.done[-1])
+
+
+def test_gru_loss_at_rollout_params_has_ratio_one():
+    """Re-running whole sequences from init_hstate reproduces the step-by-step rollout exactly."""
+    tr = make_train(gru_cfg(num_steps=64), ReachTargetEnv())
+    runner = tr.init(jax.random.key(0))
+    runner = jax.jit(tr.rollout)(runner)[0]                  # start from a non-zero memory
+    h0 = runner.hstate
+    _, traj, _ = jax.jit(tr.rollout)(runner)
+    assert traj.reset.any()                                  # the sequences cross episode ends
+    adv, targets = compute_gae(traj.reward, traj.value, traj.done, jnp.zeros(8), 0.99, 0.95)
+    _, m = tr.loss_fn(runner.train_state.params, traj, adv, targets, h0)
+    assert abs(float(m["approx_kl"])) < 1e-6 and float(m["clip_frac"]) == 0.0
+
+
+def test_gru_same_key_same_params():
+    tr = make_train(gru_cfg(), ReachTargetEnv())
+    p1 = tr.train_chunk(tr.init(jax.random.key(3)))[0].train_state.params
+    p2 = tr.train_chunk(tr.init(jax.random.key(3)))[0].train_state.params
+    for a, b in zip(jax.tree.leaves(p1), jax.tree.leaves(p2)):
+        np.testing.assert_array_equal(a, b)
+
+
+def test_gru_learns_task_that_needs_memory():
+    """Target shown only on the first step: the GRU must remember it, the MLP can't."""
+    kw = dict(num_envs=64, num_steps=32, updates=40, hidden=64, lr=1.0e-3, minibatches=4)
+    env = ReachTargetEnv(hide_target=True)
+    gru, mlp = make_train(gru_cfg(**kw), env), make_train(small_train_cfg(**kw), env)
+    _, m_gru = gru.train_chunk(gru.init(jax.random.key(0)))
+    _, m_mlp = mlp.train_chunk(mlp.init(jax.random.key(0)))
+    s_gru, s_mlp = np.asarray(m_gru["success_rate"])[-5:].mean(), np.asarray(m_mlp["success_rate"])[-5:].mean()
+    assert s_gru >= 0.95 and s_gru > s_mlp + 0.1, (s_gru, s_mlp)
+
+
+def test_ctf_1v0_gru_smoke():
+    cfg = load_all(CONFIGS, experiment="f2_1v0_mlp")
+    arena = compile_arena(CONFIGS / "maps" / "ctf_open.yaml", cfg.simulation.physics)
+    tr = make_train(gru_cfg(), CTFEnv(cfg, arena))
+    runner, metrics = tr.train_chunk(tr.init(jax.random.key(0)))
+    assert runner.hstate.shape == (16, 32) and finite(metrics)
+
+
+def test_num_updates_is_whole_chunks():
+    """train.py runs whole chunks; the lr schedule must cover all of them (no updates at lr = 0)."""
+    cfg = small_train_cfg(updates=10)                              # 10 updates of 8 x 16 steps
+    cfg = dataclasses.replace(cfg, log=dataclasses.replace(cfg.log, updates_per_chunk=4))
+    assert make_train(cfg, ReachTargetEnv()).num_updates == 12     # 3 chunks x 4

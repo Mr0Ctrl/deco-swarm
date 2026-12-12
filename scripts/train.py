@@ -73,7 +73,7 @@ def main(argv=None):
     runner = set_map_probs(runner, curr.probs(stage))
 
     eval_maps = curr.eval_maps
-    evaluate = (make_evaluator(env, runner.train_state.apply_fn, curr.ids(eval_maps), curr.eval_envs)
+    evaluate = (make_evaluator(env, trainer.act_step, trainer.initial_hstate, curr.ids(eval_maps), curr.eval_envs)
                 if eval_maps else None)
     eval_key = jax.random.key(seed + 1_000_003)
 

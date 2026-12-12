@@ -25,12 +25,15 @@ class Transition(NamedTuple):
     reward: jax.Array # (B,)
     done: jax.Array # (B,) episode ended at this step (terminated | truncated, decision 2.2.4-A)
     valid: jax.Array # (B,) bool, False rows (passive agents) are excluded from the loss
+    reset: jax.Array # (B,) bool, obs is the first of an episode (= previous done): GRU memory is wiped
 
 
 class RunnerState(NamedTuple):
     train_state: TrainState
     env_state: Any        # LogEnvState batched over envs
     last_obs: jax.Array   # (num_envs, N, obs_size)
+    hstate: jax.Array     # (B, H) GRU memory of every agent; (B, 1) unused zeros for the MLP
+    last_done: jax.Array  # (B,) bool, the previous step ended an episode -> reset flag of last_obs
     key: jax.Array
 
 
@@ -40,15 +43,21 @@ class Trainer(NamedTuple):
     rollout: Callable # RunnerState -> (RunnerState, Transition (T, B, ...), episode info); for tests
     loss_fn: Callable # (params, Transition, advantages, targets) -> (loss, metrics); for tests
     num_updates: int # total updates implied by total_timesteps
+    act_step: Callable # (params, hstate (B, H), obs (B, F), reset (B,)) -> hstate, logits, value; any batch size
+    initial_hstate: Callable # b -> empty memory (b, H)
 
 
 def masked_mean(x, mask):
     return jnp.sum(jnp.where(mask, x, 0.0)) / jnp.maximum(jnp.sum(mask), 1)
 
 
-def ppo_loss(params, apply_fn, action_dims, ppo, batch: Transition, advantages, targets):
-    """Clipped PPO loss over valid rows. Returns (total, metrics)."""
-    logits, value = apply_fn(params, batch.obs)
+def ppo_loss(params, forward, action_dims, ppo, batch: Transition, advantages, targets, hstate0=None):
+    """Clipped PPO loss over valid rows. Returns (total, metrics).
+
+    forward(params, hstate0, batch) -> logits, value: re-runs the network on the batch
+    (MLP: any row layout; GRU: whole sequences (T, b, ...) starting from hstate0 (b, H)).
+    """
+    logits, value = forward(params, hstate0, batch)
     dist = MultiCategorical(logits, action_dims)
     log_prob = dist.log_prob(batch.action)
     m = batch.valid
@@ -91,9 +100,14 @@ def make_train(train_cfg, env) -> Trainer:
     action_dims = tuple(env.action_dims)
     if (T * B) % ppo.num_minibatches:
         raise ValueError(f"num_steps * num_envs * N = {T * B} not divisible by num_minibatches={ppo.num_minibatches}")
-    num_updates = ppo.total_timesteps // (E * T)
+    # train.py always runs whole chunks: round up so the lr schedule ends exactly at the last update
+    per_chunk = train_cfg.log.updates_per_chunk
+    num_updates = max(1, -(-(ppo.total_timesteps // (E * T)) // per_chunk)) * per_chunk
 
-    net = make_model(train_cfg.model, action_dims)
+    net = make_model(train_cfg.model, action_dims, num_rays=getattr(env, "num_rays", 0))
+    recurrent = train_cfg.model.kind == "gru"
+    if recurrent and B % ppo.num_minibatches:
+        raise ValueError(f"GRU minibatches split the B = {B} sequences: not divisible by {ppo.num_minibatches}")
     in_play = jnp.asarray(getattr(env, "in_play", jnp.ones(N, bool)), bool)   # (N,) passive agents -> False
     valid = jnp.tile(in_play, E)                                                # (B,) env-major like reshape(B)
     num_maps = getattr(env, "num_maps", 0)                                      # 0: env without maps (toy)
@@ -101,20 +115,45 @@ def make_train(train_cfg, env) -> Trainer:
     grad_steps = num_updates * ppo.update_epochs * ppo.num_minibatches
     lr = optax.linear_schedule(ppo.lr, 0.0, max(grad_steps, 1)) if ppo.anneal_lr else ppo.lr
     tx = optax.chain(optax.clip_by_global_norm(ppo.max_grad_norm), optax.adam(lr, eps=1e-5))
-    loss_fn = lambda params, batch, adv, targets: ppo_loss(params, net.apply, action_dims, ppo, batch, adv, targets)
+
+    # ---- one interface for both models ----
+    def initial_hstate(b):
+        return net.initial_carry(b) if recurrent else jnp.zeros((b, 1))
+
+    def act_step(params, hstate, obs, reset):
+        """One decision step: obs (B, F), reset (B,) -> hstate, logits (B, A), value (B,)."""
+        if recurrent:                                    # time axis of length 1
+            hstate, logits, value = net.apply(params, hstate, (obs[None], reset[None]))
+            return hstate, logits[0], value[0]
+        logits, value = net.apply(params, obs)
+        return hstate, logits, value
+
+    def forward(params, hstate0, batch):
+        """Re-run the network on stored steps. GRU: batch is (T, b, ...) sequences from hstate0."""
+        if recurrent:
+            _, logits, value = net.apply(params, hstate0, (batch.obs, batch.reset))
+            return logits, value
+        return net.apply(params, batch.obs)
+
+    def loss_fn(params, batch, adv, targets, hstate0=None):
+        return ppo_loss(params, forward, action_dims, ppo, batch, adv, targets, hstate0)
 
     def init(key):
         k_net, k_env, k_run = jax.random.split(key, 3)
-        params = net.init(k_net, jnp.zeros((1, env.obs_size)))
+        if recurrent:
+            params = net.init(k_net, initial_hstate(1), (jnp.zeros((1, 1, env.obs_size)), jnp.zeros((1, 1), bool)))
+        else:
+            params = net.init(k_net, jnp.zeros((1, env.obs_size)))
         train_state = TrainState.create(apply_fn=net.apply, params=params, tx=tx)
         obs, env_state = jax.vmap(env.reset)(jax.random.split(k_env, E))
-        return RunnerState(train_state, env_state, obs, k_run)
+        return RunnerState(train_state, env_state, obs, initial_hstate(B), jnp.zeros(B, bool), k_run)
 
     # ---- 1) rollout ----
     def env_step(runner: RunnerState, _):
         key, k_act, k_env = jax.random.split(runner.key, 3)
         obs = runner.last_obs.reshape(B, -1)
-        logits, value = net.apply(runner.train_state.params, obs)
+        reset = runner.last_done
+        hstate, logits, value = act_step(runner.train_state.params, runner.hstate, obs, reset)
         dist = MultiCategorical(logits, action_dims)
         action = dist.sample(k_act)
         log_prob = dist.log_prob(action)
@@ -122,12 +161,12 @@ def make_train(train_cfg, env) -> Trainer:
         next_obs, env_state, reward, term, trunc, info = jax.vmap(env.step)(
             jax.random.split(k_env, E), runner.env_state, action.reshape(E, N, -1))
         done = jnp.repeat(term | trunc, N)                                       # (E,) -> (B,)
-        tr = Transition(obs, action, log_prob, value, reward.reshape(B), done, valid)
+        tr = Transition(obs, action, log_prob, value, reward.reshape(B), done, valid, reset)
         ep = {k: info[k] for k in ("returned_episode", "returned_episode_return",
                                    "returned_episode_length", "success")}
         if num_maps:
             ep["map_id"] = info["map_id"]                                        # map of the finished episode
-        return RunnerState(runner.train_state, env_state, next_obs, key), (tr, ep)
+        return RunnerState(runner.train_state, env_state, next_obs, hstate, done, key), (tr, ep)
 
     def rollout(runner):
         runner, (traj, ep) = jax.lax.scan(env_step, runner, None, length=T)
@@ -135,22 +174,29 @@ def make_train(train_cfg, env) -> Trainer:
 
     # ---- 3) learn ----
     def minibatch_step(train_state, mb):
-        batch, adv, targets = mb
-        (_, metrics), grads = jax.value_and_grad(loss_fn, has_aux=True)(train_state.params, batch, adv, targets)
+        batch, adv, targets, hstate0 = mb
+        (_, metrics), grads = jax.value_and_grad(loss_fn, has_aux=True)(train_state.params, batch, adv, targets, hstate0)
         return train_state.apply_gradients(grads=grads), metrics
 
-    def make_epoch(data):
-        """data = (traj, advantages, targets), each (T, B, ...). Returns a scan body over epochs."""
+    def make_epoch(data, init_hstate):
+        """data = (traj, advantages, targets), each (T, B, ...); init_hstate (B, H) at rollout start.
+
+        MLP: shuffle single steps (T*B rows). GRU: shuffle whole sequences (the B axis) and keep
+        time order, so each minibatch can be re-run from its init_hstate.
+        """
         def epoch(carry, _):
             train_state, key = carry
             key, k = jax.random.split(key)
-            perm = jax.random.permutation(k, T * B)
-
-            def shuffle(x):                                 # (T, B, ...) -> (M, T*B/M, ...)
-                x = x.reshape((T * B,) + x.shape[2:])[perm]
-                return x.reshape((ppo.num_minibatches, -1) + x.shape[1:])
-
-            train_state, metrics = jax.lax.scan(minibatch_step, train_state, jax.tree.map(shuffle, data))
+            M = ppo.num_minibatches
+            if recurrent:
+                perm = jax.random.permutation(k, B)
+                seqs = lambda x: jnp.moveaxis(x[:, perm].reshape((T, M, -1) + x.shape[2:]), 1, 0)  # (M, T, B/M, ...)
+                mbs = (*jax.tree.map(seqs, data), init_hstate[perm].reshape((M, -1) + init_hstate.shape[1:]))
+            else:
+                perm = jax.random.permutation(k, T * B)
+                rows = lambda x: x.reshape((T * B,) + x.shape[2:])[perm].reshape((M, -1) + x.shape[2:])  # (M, T*B/M, ...)
+                mbs = (*jax.tree.map(rows, data), jnp.zeros((M,)))      # no memory: dummy hstate0
+            train_state, metrics = jax.lax.scan(minibatch_step, train_state, mbs)
             return (train_state, key), metrics
         return epoch
 
@@ -173,13 +219,15 @@ def make_train(train_cfg, env) -> Trainer:
         }
 
     def update_step(runner, _):
+        init_hstate = runner.hstate                       # memory at the start of this rollout
         runner, traj, ep = rollout(runner)
         # ---- 2) GAE: bootstrap from the critic's value of the observation after the rollout ----
-        _, last_value = net.apply(runner.train_state.params, runner.last_obs.reshape(B, -1))
+        _, _, last_value = act_step(runner.train_state.params, runner.hstate,
+                                    runner.last_obs.reshape(B, -1), runner.last_done)
         adv, targets = compute_gae(traj.reward, traj.value, traj.done, last_value, ppo.gamma, ppo.gae_lambda)
 
         key, k = jax.random.split(runner.key)
-        epoch = make_epoch((traj, adv, targets))
+        epoch = make_epoch((traj, adv, targets), init_hstate)
         (train_state, _), loss_m = jax.lax.scan(epoch, (runner.train_state, k), None, length=ppo.update_epochs)
         metrics = {**episode_metrics(ep), **jax.tree.map(jnp.mean, loss_m)}
         return runner._replace(train_state=train_state, key=key), metrics
@@ -188,4 +236,4 @@ def make_train(train_cfg, env) -> Trainer:
     def train_chunk(runner):
         return jax.lax.scan(update_step, runner, None, length=train_cfg.log.updates_per_chunk)
 
-    return Trainer(init, train_chunk, rollout, loss_fn, num_updates)
+    return Trainer(init, train_chunk, rollout, loss_fn, num_updates, act_step, initial_hstate)

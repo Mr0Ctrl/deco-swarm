@@ -13,3 +13,13 @@ stages:
     eval: [stage1_single/s1_eval_diamond]
   - name: pillars
     train: [ctf_pillars]
+  - name: dead_ends # 16 generated maps (scripts/generate_maps.py), eval on the hand-made trap
+    train: [stage4_deadends/s4_gen_00, stage4_deadends/s4_gen_01,
+            stage4_deadends/s4_gen_02, stage4_deadends/s4_gen_03,
+            stage4_deadends/s4_gen_04, stage4_deadends/s4_gen_05,
+            stage4_deadends/s4_gen_06, stage4_deadends/s4_gen_07,
+            stage4_deadends/s4_gen_08, stage4_deadends/s4_gen_09,
+            stage4_deadends/s4_gen_10, stage4_deadends/s4_gen_11,
+            stage4_deadends/s4_gen_12, stage4_deadends/s4_gen_13,
+            stage4_deadends/s4_gen_14, stage4_deadends/s4_gen_15]
+    eval: [stage4_deadends/s4_eval_center_trap]

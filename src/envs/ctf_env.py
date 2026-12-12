@@ -40,6 +40,7 @@ class CTFEnv:
         self.team = agent_team(self.num_agents)
         self.dt = 1.0 / cfg.simulation.physics.tick_hz
         p = cfg.agent.perception
+        self.num_rays = p.ray_count # the model splits obs into rays (num_rays, RAY_FEATURES) + self state
         self.obs_size = p.ray_count * RAY_FEATURES + NUM_SELF
         self.action_dims = (3, 3, 3, 2)
         if int(self.arenas.spawn_mask.sum(axis=-1).min()) < self.team_size:

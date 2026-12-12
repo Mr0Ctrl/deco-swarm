@@ -132,10 +132,12 @@ def set_map_probs(runner, probs):
     return runner._replace(env_state=log_state._replace(env_state=inner._replace(map_probs=p)))
 
 
-def make_evaluator(env, apply_fn, map_ids, envs_per_map):
+def make_evaluator(env, act_step, initial_hstate, map_ids, envs_per_map):
     """Jitted (params, key) -> (len(map_ids),) success rate: one full episode per env on each map.
 
-    Uses sampled actions like training. Each env counts only its first episode (auto-reset is ignored).
+    act_step / initial_hstate: from the Trainer, so MLP and GRU are played the same way as in the
+    rollout (GRU memory carried, wiped at episode starts). Uses sampled actions like training.
+    Each env counts only its first episode (auto-reset is ignored).
     """
     ids = jnp.repeat(jnp.asarray(map_ids, jnp.int32), envs_per_map)
     E, N = ids.shape[0], env.num_agents
@@ -147,17 +149,19 @@ def make_evaluator(env, apply_fn, map_ids, envs_per_map):
         obs, state = jax.vmap(lambda k, m: env.reset(k, map_id=m))(jax.random.split(k_reset, E), ids)
 
         def body(carry, _):
-            obs, state, finished, success, key = carry
+            obs, state, hstate, reset, finished, success, key = carry
             key, k_act, k_env = jax.random.split(key, 3)
-            logits, _ = apply_fn(params, obs.reshape(E * N, -1))
+            hstate, logits, _ = act_step(params, hstate, obs.reshape(E * N, -1), reset)
             action = MultiCategorical(logits, env.action_dims).sample(k_act).reshape(E, N, -1)
             obs, state, _, term, trunc, _ = jax.vmap(env.step)(jax.random.split(k_env, E), state, action)
             success = success | (term & ~finished)
             finished = finished | term | trunc
-            return (obs, state, finished, success, key), None
+            reset = jnp.repeat(term | trunc, N)                # next obs starts a new episode
+            return (obs, state, hstate, reset, finished, success, key), None
 
-        init = (obs, state, jnp.zeros(E, bool), jnp.zeros(E, bool), key)
-        (_, _, _, success, _), _ = jax.lax.scan(body, init, None, length=steps)
+        init = (obs, state, initial_hstate(E * N), jnp.ones(E * N, bool),
+                jnp.zeros(E, bool), jnp.zeros(E, bool), key)
+        (_, _, _, _, _, success, _), _ = jax.lax.scan(body, init, None, length=steps)
         return success.reshape(len(map_ids), envs_per_map).mean(axis=1)
 
     return evaluate
