@@ -21,6 +21,8 @@ class EnvState(NamedTuple):
     prev_action: jax.Array # (N, 4) int  last action (part of the observation)
     beam_fired: jax.Array # (N,) bool  fired during the last decision step (viewer only)
     beam_end: jax.Array # (N, 2)  end point of that beam (viewer only)
+    map_id: jax.Array # () int  which of the env's arenas this match is played on
+    map_probs: jax.Array # (M,)  map sampling probabilities for the next auto-reset (curriculum)
 
 class Events(NamedTuple):
     """Per-agent game events. All (N,) bool, OR-ed over the ticks of one decision step."""
@@ -44,8 +46,9 @@ def carrying_mask(flag_state, flag_carrier, n):
     idx = jnp.arange(n)
     return jnp.any((flag_state[:, None] == CARRIED) & (flag_carrier[:, None] == idx[None, :]), axis=0)
 
-def initial_state(pos, heading_deg, flag_stand):
+def initial_state(pos, heading_deg, flag_stand, map_id=0, map_probs=None):
     n = pos.shape[0]
+    map_probs = jnp.ones(1, jnp.float32) if map_probs is None else map_probs
     pos = pos.astype(jnp.float32)
     return EnvState(
         pos=pos,
@@ -62,4 +65,6 @@ def initial_state(pos, heading_deg, flag_stand):
         prev_action=jnp.zeros((n, 4), jnp.int32),
         beam_fired=jnp.zeros(n, bool),
         beam_end=pos,
+        map_id=jnp.asarray(map_id, jnp.int32),
+        map_probs=jnp.asarray(map_probs, jnp.float32),
     )

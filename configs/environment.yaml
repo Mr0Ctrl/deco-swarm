@@ -3,6 +3,7 @@ episode:
   action_repeat: 6         # 60 Hz / 6 = 10 Hz decisions (B3)
   team_size: 2             # FTW: 2v2
   score_limit: 3           # first team to 3 wins -> terminated (B4, B5); null = time limit only
+  opponents: active # active | none (none: Blue agents stay dead, for 1v0)
 
 rules:
   requires_own_flag_at_home: true   # FTW
@@ -16,6 +17,5 @@ rewards:                   # shaping; revisit in Phase 2 (FTW: win/draw/loss + e
   return_reward: 1.0
   tag_reward: 0.5          # laser tagged an enemy
   carrier_tag_bonus: 1.0   # ... that was carrying a flag
-  exploration_weight: 0.05 # not used yet (Phase 2)
-  cell_size_m: 4.0         # not used yet (Phase 2)
   collision_penalty: -0.02 # per decision step touching a wall (negative = penalty)
+  progress_weight: 0.0     # potential-based shaping (Ng 1999); 0 = off, try ~1.0 if sparse rewards don't learn

@@ -6,7 +6,7 @@
 | Section | Status |
 | :--- | :--- |
 | 1–5: Setup, tests, simulation, config, speed benchmark | ✅ Working |
-| 6: Training | ⏳ Not yet implemented (Phase 2.4–2.6) |
+| 6: Training | ✅ Works (Phase 2.4–2.5) |
 | 7: Testing a trained agent | ⏳ Not yet implemented (Phase 2.8) |
 
 ---
@@ -45,6 +45,7 @@ uv run python scripts/play.py --map ctf_open                    # different map
 uv run python scripts/play.py --mode random                     # all agents act randomly while you watch
 uv run python scripts/play.py --mode random --laser             # laser enabled
 uv run python scripts/play.py --team-size 3 --agent 2           # 3v3, control red_2
+uv run python scripts/play.py --exp f2_1v0_mlp --map ctf_open   # experiment config (1v0, no opponents)
 ```
 
 **Options**
@@ -155,37 +156,53 @@ EOF
 - To benchmark with the laser enabled, first set `tagger.enabled: true` in `agent.yaml`.
 - One decision step equals 6 physics ticks. Multiply the result by 6 for the tick rate.
 
-## 6. Training ⏳ not yet implemented
-
-> Training code (network, PPO, logging, checkpoints) will be written in Phase 2.3–2.5. The commands below are the **plan** in [`new/phase2.md`](new/phase2.md) and **do not work yet**. This section will be updated as the code is written.
+## 6. Training
 
 ```bash
-uv run python scripts/train.py --exp f2_1v0_mlp           # 1v0 task, MLP model
-uv run python scripts/train.py --exp f2_1v0_gru           # 1v0 task, 1D-CNN + GRU model
-uv run python scripts/train.py --resume runs/<run>        # resume from last checkpoint
-uv run tensorboard --logdir runs/                         # training curves (tensorboard dependency not added yet)
+uv run python scripts/train.py --exp f2_1v0_mlp --map ctf_open     # new run: 1v0 task, MLP model
+uv run python scripts/train.py --exp f2_1v0_mlp --map ctf_open --seed 1 --max-chunks 2   # short try
+uv run python scripts/train.py --exp f2_1v0_curriculum --curriculum nav_1v0   # map curriculum, easy -> hard
+uv run python scripts/train.py --resume runs/<run>                  # continue from the last checkpoint
+uv run tensorboard --logdir runs/                                   # live curves at http://localhost:6006
 ```
 
-According to the plan:
-- Experiment settings live in `configs/experiments/<exp>.yaml`, overriding the base config.
-- Each run creates a `runs/<date>_<exp>/` folder: `config.yaml` (resolved config), `tb/` (TensorBoard), `ckpt/` (checkpoints).
-- Tracked metrics: `return`, `success_rate`, `ep_len`, losses, `entropy`, `approx_kl`, `clip_frac`, `SPS`.
+- Experiment settings live in `configs/experiments/<exp>.yaml` and override the base config. PPO settings are in `configs/train.yaml`.
+- One **chunk** = `train.log.updates_per_chunk` PPO updates in one jit call. After each chunk the script logs, checkpoints and prints one line.
+- `Ctrl+C` is safe: the last finished chunk is checkpointed, continue with `--resume`. On resume, config, map and seed come from the run folder.
+- Each run creates `runs/<date>-<time>_<exp>/` (git-ignored):
+  - `config.yaml`: fully resolved config
+  - `metrics.csv`: one row per update
+  - `curves.png`: matplotlib summary, rewritten at the end of each session
+  - `tb/`: TensorBoard
+  - `ckpt/latest.msgpack` + `latest.json`: full training state + metadata (git commit, `SIM_CONTRACT` version, exp, map, seed)
+- Metrics:
+  - `return`, `success_rate`, `ep_len`: blank when no episode ended in that update
+  - `entropy`, `loss/*`, `approx_kl`, `clip_frac`
+  - `sps`: env steps per second; the first chunk includes compile time
+- **Curriculum** (`--curriculum <name>` = `configs/curricula/<name>.yaml`):
+  - Stages of maps, easy -> hard. Each env draws its next map on reset: `1 - replay` on the current stage's training maps, `replay` on earlier stages' maps.
+  - Held-out `eval` maps are never trained on. After every chunk each one is played for `eval_envs` episodes (sampled actions).
+  - Stage `k -> k+1` when training success on stage `k` (last half of the chunk, at least `min_episodes`) **and** every eval map of stage `k` reach `advance_at`.
+  - The current stage is saved in the checkpoint, so `--resume` continues there. Extra outputs: `curriculum.yaml`, `curriculum.csv` (stage, per-map train success `train/<map>`, `eval/<map>`), `curriculum.png`.
+  - A plain `--map` run is a one-stage curriculum internally.
+- Code:
+  - `src/training/ppo.py` (`make_train`)
+  - `src/training/curriculum.py` (stages, map probabilities, held-out eval)
+  - `src/training/run_log.py` (run folder, TensorBoard, CSV, plot)
+  - `src/training/checkpoint.py`
+- Tests: `uv run pytest tests/test_ppo.py tests/test_checkpoint.py tests/test_curriculum.py`.
 - Phase 2 gate: **≥90% success** on `ctf_pillars` 1v0 with the GRU model.
 
-The only training component currently implemented is GAE: `src/training/gae.py`, tested via `uv run pytest tests/test_gae.py`.
-
-## 7. Testing a Trained Agent ⏳ not yet implemented
-
-> Policy loading will be added to `scripts/play.py` in Phase 2.8. The commands below are **planned** and **do not work yet**.
+## 7. Testing a Trained Agent
 
 ```bash
-uv run python scripts/play.py --policy runs/<run>/ckpt --exp f2_1v0_gru            # watch policy (sampled)
-uv run python scripts/play.py --policy runs/<run>/ckpt --exp f2_1v0_gru --greedy   # most likely action at each step
+uv run python scripts/play.py --policy runs/<run>                    # watch the policy (sampled actions)
+uv run python scripts/play.py --policy runs/<run> --greedy           # most likely action at each step
+uv run python scripts/play.py --policy runs/<run> --map ctf_pillars  # same policy on another map
 ```
 
-According to the plan:
-- All agents play using the policy. You can take over the selected agent with the keyboard via `Tab` (mixed human + agent mode).
-- The HUD displays the selected agent's value estimate `V(s)` and action probabilities.
-- A standalone evaluation command for measuring success rate over many matches is not planned yet. `src/eval/` is an empty package reserved for this.
-
-Until this feature lands, for testing without a policy: watch random agents with `--mode random`, or play yourself with `--mode human`.
+- Config and map come from the run itself (`ckpt/latest.json`), so the viewer env matches training. `--exp` can't be combined with `--policy`; `--map` and `--team-size` can override.
+- All agents play using the policy (parameter sharing). `Tab` selects an agent, `H` hands it to the keyboard and back (mixed human + agent mode).
+- The HUD shows the selected agent's value estimate `V(s)`, its episode return, and the probability of each choice per action head (move / strafe / turn / fire).
+- Sampled vs greedy: training samples, so sampled play is what the curves measured. Greedy is usually cleaner but can get stuck in loops.
+- A standalone evaluation command for measuring success rate over many matches is not implemented yet. `src/eval/` is reserved for this.

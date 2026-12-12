@@ -1,0 +1,15 @@
+# 1v0 navigation curriculum (documents/map_curriculum.md): easy -> hard.
+# Map names are paths under configs/maps/ without .yaml. Eval maps are held out: never trained on.
+advance_at: 0.9      # stage k -> k+1 when train success on stage k AND on every eval map of stage k >= this
+replay: 0.25         # share of resets on maps of earlier stages (against forgetting)
+min_episodes: 500    # finished training episodes on stage k needed before advancing
+eval_envs: 64        # parallel eval episodes per eval map (sampled actions, like training)
+stages:
+  - name: open
+    train: [ctf_open]
+  - name: single_obstacle
+    train: [stage1_single/s1_center_box, stage1_single/s1_center_wall,
+            stage1_single/s1_diag_monolith, stage1_single/s1_wide_barrier]
+    eval: [stage1_single/s1_eval_diamond]
+  - name: pillars
+    train: [ctf_pillars]

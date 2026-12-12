@@ -33,7 +33,8 @@ class EpisodeConfig:
     max_steps: int
     action_repeat: int
     team_size: int
-    score_limit: int | None          # None = time limit only (FTW)
+    score_limit: int | None # None = time limit only (FTW)
+    opponents: str # active | none (none: Blue never spawns, 1v0 tasks)
 
 @dataclass(frozen=True)
 class RulesConfig:
@@ -49,9 +50,8 @@ class RewardsConfig:
     return_reward: float
     tag_reward: float
     carrier_tag_bonus: float
-    exploration_weight: float
-    cell_size_m: float
     collision_penalty: float
+    progress_weight: float # potential-based shaping toward the current target, 0 = off
 
 @dataclass(frozen=True)
 class EnvironmentConfig:
@@ -91,6 +91,39 @@ class RenderConfig:
     screen: ScreenConfig
     camera: CameraConfig
 
+# train.yaml
+@dataclass(frozen=True)
+class PPOConfig:
+    num_envs: int
+    num_steps: int
+    total_timesteps: int
+    update_epochs: int
+    num_minibatches: int
+    lr: float
+    anneal_lr: bool
+    gamma: float
+    gae_lambda: float
+    clip_eps: float
+    ent_coef: float
+    vf_coef: float
+    max_grad_norm: float
+
+@dataclass(frozen=True)
+class ModelConfig:
+    kind: str # mlp | cnn_gru
+    hidden: int
+
+@dataclass(frozen=True)
+class LogConfig:
+    updates_per_chunk: int
+
+@dataclass(frozen=True)
+class TrainConfig:
+    ppo: PPOConfig
+    model: ModelConfig
+    log: LogConfig
+
+
 # all together: field name = file name
 @dataclass(frozen=True)
 class Configs:
@@ -98,3 +131,4 @@ class Configs:
     environment: EnvironmentConfig
     simulation: SimulationConfig
     render: RenderConfig
+    train: TrainConfig

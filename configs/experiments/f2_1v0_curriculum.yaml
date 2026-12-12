@@ -1,0 +1,13 @@
+# 1v0 flag-to-base over a map curriculum (scripts/train.py --curriculum nav_1v0).
+environment:
+  episode:
+    team_size: 1
+    max_steps: 600
+    score_limit: 1
+    opponents: none
+
+train:
+  ppo:
+    total_timesteps: 150_000_000 # 3 stages; the lr anneals over the whole run
+  model:
+    kind: mlp

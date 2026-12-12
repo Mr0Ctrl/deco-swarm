@@ -144,7 +144,7 @@ class PygameRenderer:
 
         rays: (N, R, RAY_FEATURES), e.g. rays_from_obs(obs, env).
         """
-        arena = jax.device_get(env.arena)
+        arena = jax.device_get(env.arena_of(state))
         state = jax.device_get(state)
         self.screen.fill(BG_COLOR)
         self.overlay.fill((0, 0, 0, 0))

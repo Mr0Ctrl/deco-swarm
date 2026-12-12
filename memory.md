@@ -1,6 +1,6 @@
 # Where we left off
 
-_Last updated: 2026-12-04_
+_Last updated: 2026-12-11_
 
 ## Status
 - **Phase 0.1** (Python + JAX env) done: uv, Python 3.12, JAX sees the GPU (`CudaDevice`), matmul benchmark in `scratch/`.
@@ -90,9 +90,91 @@ _Last updated: 2026-12-04_
   - Pushed; `integration` -> `main` PR opened by the user (friend reviews).
   - Docs added: `documents/game_rules.md` (rules), `documents/commands.md` (commands; training/agent-test sections are planned, not working yet).
 - **Phase 2 micro-step plan written (2026-12-04):** `documents/new/phase2_steps.md` (0.x Ubuntu checks, then 2.1.1 ... 2.8.3). The user implements each step; Claude explains, gives near-final code in chat on request, and reviews.
-  - Next step: 0.1 (Ubuntu: `uv sync`, `uv run pytest`).
+  - 0.1 checked 2026-12-11 on this machine: `uv run pytest` gives 92 passed on `integration`.
+- **Session 2026-12-11: switched to `integration`** (the user had started 2.1 on `mozkaya_new` by mistake).
+  - The stash was applied and the memory.md conflict resolved to the integration version.
+  - Carried over: `configs/train.yaml`, which has typos `clips_eps` and `vt_coef` (should be `clip_eps`, `vf_coef`), and a trailing newline in `src/configs/schema.py`.
+  - `stash@{0}` ("2.1 wip") is still there, but everything in it is in the tree now. The user drops it.
+  - The viewer ray fix `f219fc9` is not needed: the integration renderer already draws miss rays.
+  - The 2.1 code Claude gave earlier targeted the old `deco_swarm` layout. Adapt it to `src/configs` and the `phase2_steps.md` micro-steps.
+  - Goal this session: 1v0 flag-to-base.
+  - **2.1 plan given in chat (integration layout):** 2.1.1 to 2.1.5 with code, tests and explanations of each PPO parameter.
+    - API: public `deep_merge`, `from_dict` (validation done last), `to_dict`.
+    - Suggested, not decided: `episode.map` in config (revisit at 2.5).
+  - **2.1 done** on `mozkaya_new` (now equal to integration): 102 tests passed. Not committed yet (user's call).
+  - **2.2.1–2.2.4 plan given in chat:**
+    - `opponents` with an `in_play` mask (`alive &= in_play` after respawn)
+    - removed `exploration_weight` and `cell_size_m`
+    - `progress_weight` (default 0): `Φ = −dist/diag`, target fixed at step start, γ read from `train.ppo.gamma`
+    - truncation option A (`done = term | trunc`)
+    - tests use `env_with(override)` via `to_dict`/`deep_merge`/`from_dict`
+  - 2.2.1–2.2.4 implemented by the user and reviewed: 107 passed. Nit: unused `BLUE` import in ctf_env.
+  - **2.2.5–2.2.6 plan given in chat:**
+    - `src/envs/wrappers.py`: `LogEnvState` + `LogWrapper`, with `__getattr__` forwarding. info gets `returned_episode` (mask), `returned_episode_return/length` and `success = terminated`.
+    - 3 tests.
+    - `play.py --exp`.
+  - **2.2 done:** 110 passed. Claude fixed `__getattribute__` → `__getattr__` in wrappers.py and added the `--exp` example to the play.py docstring and commands.md, all on request.
+  - The user committed 2.2 (`fff7fd2`, `f5aea38`).
+  - **2.3 done by Claude at the user's explicit request** (the user was tired and asked for an explanation plus implementation):
+    - `src/models/distributions.py`: `MultiCategorical` with sample, mode, log_prob, entropy.
+    - `src/models/mlp.py`: `ActorCritic` with separate trunks, orthogonal init, actor scale 0.01; returns `(logits, value)`.
+    - `src/models/__init__.py`: `make_model(cfg.train.model)`.
+    - `tests/test_models.py`: 6 tests. Full suite: 116 passed. Not committed.
+  - **2.4 done by Claude at the user's explicit request** (explain, then implement):
+    - `src/envs/toy.py`: `ReachTargetEnv`, 1D, 1 agent, action_dims (2,).
+    - `src/training/ppo.py`:
+      - `Transition`, `RunnerState`, `masked_mean`, `ppo_loss`
+      - `make_train(train_cfg, env)` → `Trainer(init, train_chunk[jit], rollout, loss_fn, num_updates)`; takes `TrainConfig`, not the full `Configs` (deviation from the plan)
+      - wraps the env in `LogWrapper`; `valid = tile(env.in_play)`
+      - metrics: episodes, return, success_rate, ep_len, losses, entropy, approx_kl, clip_frac
+    - `tests/test_ppo.py`: 10 tests (toy env, rollout shapes, no GAE leak, ratio=1, masking, finite, determinism, toy learning, CTF 1v0 smoke). Full suite: 126 passed. Not committed.
+    - Toy run: success 0.75→1.0, return 0.66→0.98 in 40 updates (~5 s).
+  - The user committed 2.3 + 2.4 (`b075b77`, `48744e8`).
+  - **2.5 done by Claude at the user's explicit request:**
+    - Deps added on approval: tensorboardX, tensorboard, matplotlib (`uv add`, also mirrored into requirements.txt). `runs/` added to .gitignore.
+    - `src/training/run_log.py`: run dir; `MetricLogger` (TB + metrics.csv; episode metrics blank when 0 episodes); `plot_metrics` writes curves.png.
+    - `src/training/checkpoint.py`: saves the full `RunnerState` incl. env state, so resume is bit-identical. `latest.json` meta with `SIM_CONTRACT_VERSION = "v2"`.
+    - `scripts/train.py`: `--exp`/`--map`/`--seed`/`--resume`/`--max-chunks`, Ctrl+C safe.
+    - `tests/test_checkpoint.py`: 6 tests. Full suite: 132 passed. commands.md §6 rewritten. Not committed.
+  - **First real run (2.6 preview), f2_1v0_mlp on ctf_open, sparse rewards only (progress_weight 0):**
+    - first capture at ~1.8M steps; 100% success by ~6.5M; ep_len 104 at 20M (optimal ~107); ~238k SPS.
+    - Early-curve gaps are an artifact: synchronized envs all time out together.
+  - The user committed 2.5 (`57d2c9e`). Claude added training commands to README (on request).
+  - **Curriculum discussed.** `CTFEnv` holds a single static arena. Options:
+    - (A) `--init-from` warm start
+    - (B) full curriculum: arena chosen per env from a stage pool on reset, auto-advance at ≥85–90% success incl. the held-out eval map, 20–30% replay of earlier stages (per `map_curriculum.md`)
+  - Order agreed by the user: 2.8 watch mode → plain ctf_pillars run → (B) curriculum → 2.7 GRU on top.
+  - **2.8.1 + 2.8.3 done by Claude at the user's request:**
+    - `src/training/policy.py`: `load_run`, `load_policy(run_dir, obs_size)` (params only, from the run's saved config), `make_act(policy, greedy)` (jit; action, V, per-head probs).
+    - `play.py --policy runs/<run> [--greedy]`: config and map from the run; H = keyboard takeover of the Tab agent; HUD shows V(s), return, head probabilities.
+    - `tests/test_policy.py` (3 tests). Full suite: 135 passed. Headless check: the 52M-step run captures (greedy). commands.md §7 and README updated. Not committed.
+    - 2.8.2 (GRU hidden state in the viewer) comes with 2.7.
+  - Plain ctf_pillars run (`runs/20261211-173114_f2_1v0_mlp`): 100% success, ep_len ~106 at 52M. Each single-map model only works on its own map → the goal is generalization.
+  - **Curriculum (B) done by Claude at the user's request:**
+    - `EnvState` gained `map_id` and `map_probs` (M,). `CTFEnv(cfg, arenas, map_probs)` takes one or many arenas (stacked); `arena_of(state)`; `reset(key, map_probs=None, map_id=None)`; auto-reset draws from `state.map_probs`; `info["map_id"]`. Single-map envs keep their random stream (no extra key split).
+    - Renderer uses `env.arena_of(state)`. `test_env` telescoping test now passes the arena to `_progress_target`/`_potential`.
+    - ppo: `map_episodes`/`map_successes` (M,) per update (only for envs with `num_maps`).
+    - `src/training/curriculum.py`: `Stage`, `Curriculum` (probs with replay, eval maps never trained, `ready_to_advance`), `load_curriculum`, `single_map`, `set_map_probs(runner)`, `make_evaluator` (jit, first episode per env, sampled).
+    - `configs/curricula/nav_1v0.yaml` (open → stage1 4 maps + eval diamond → pillars; advance_at 0.9, replay 0.25); `configs/experiments/f2_1v0_curriculum.yaml` (150M steps).
+    - `train.py --curriculum`; `curriculum.csv/png/yaml`; stage stored in checkpoint meta; `MetricLogger(run_dir, csv_name)`.
+    - `tests/test_curriculum.py` (9). Full suite 144 passed. commands.md §6 and README updated. Not committed.
+    - Old checkpoints can't be resumed (EnvState changed) but can still be watched (`--policy` loads params only).
+    - Smoke run (3 chunks, 19.7M): stage 0→1 at 6.5M, 1→2 at 13M; eval diamond 0.94→1.0; ~227k SPS. The current maps are easy: stages 2–4 maps (friend) needed for a real challenge; MLP limits show up in labyrinths → 2.7 GRU.
+- **PR #3 (friend's new maps, `11a0b41`) merged into `main`, not `integration`. Claude reviewed it:**
+  - All 5 stage1 maps compile (symmetry OK), spawns are at least 4.5 m from walls, existing tests are unaffected.
+  - Nits: scripts and docs say `venv/bin/python` (should be `uv run`). The doc's `*_eval.yaml` pattern doesn't match the file `s1_eval_diamond.yaml`. There is no test that compiles every map.
+- **Branch plan (user):**
+  1. Fast-forward `integration` to `origin/main`.
+  2. Back up the old `mozkaya_new` (its history is unrelated to `integration`; its code was already ported).
+  3. Reset `mozkaya_new` to `integration` and force-push with lease.
+  4. Do the Phase 2 work there, then open a PR back to `integration`.
+  - The old 2.1 stash (`stash@{0}`) should be dropped first.
   - Known trap: with the laser on, `respawn()` revives the passive blue agent under `opponents: none` (handled in step 2.2.1).
   - Truncation: recommended option A (treat as done) for 1v0, decided in step 2.2.4.
+
+- **Curriculum committed by the user.** Full run `runs/20261211-175911_f2_1v0_curriculum` (150M): all stages done, all maps and eval 1.00; the user watched it, looks good.
+- **2.6 experiment log written by Claude** (`documents/notes/phase2_experiments.md`): 3 runs + cross-map matrix (open model: wide_barrier 0.02, pillars 0.00; pillars model: open 0.34; curriculum: all 1.00). Not committed; the user opens the PR next.
+- **Next (proposed, 2026-12-11):** 1) 2.6 experiment notes `documents/notes/faz2_deneyler.md` (3 runs); 2) PR `mozkaya_new` → `integration`; 3) 2.7 CNN+GRU (+2.8.2), gate GRU 1v0 ctf_pillars ≥90%. Ask the friend for stage 2–4 maps (labyrinths/dead ends) so GRU vs MLP is visible. Then Phase 3.
 
 ## Working rules
 - The user does everything (code, files, git). Claude explains, reviews and answers, and acts only on explicit requests. This file is the one exception.

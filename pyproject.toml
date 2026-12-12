@@ -9,6 +9,9 @@ dependencies = [
     "numpy",
     "pyyaml>=6.0.4",
     "pygame>=2.6.1",
+    "tensorboardx>=2.6.5",
+    "tensorboard>=2.22.0",
+    "matplotlib>=3.11.2",
 ]
 
 [dependency-groups]
