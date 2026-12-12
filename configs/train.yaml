@@ -1,0 +1,21 @@
+ppo:
+  num_envs: 1024 # parallel matches (vmap)
+  num_steps: 128 # decisions per env per rollout (12.8 s at 10 Hz)
+  total_timesteps: 50_000_000   # env steps; num_updates = total / (num_envs * num_steps)
+  update_epochs: 4 # passes over each rollout
+  num_minibatches: 4 # gradient steps per epoch
+  lr: 3.0e-4 # Adam step size
+  anneal_lr: true # linear decay to 0 over training
+  gamma: 0.99 # discount, horizon ~ 1/(1-gamma) = 100 steps
+  gae_lambda: 0.95 # GAE bias/variance trade-off
+  clip_eps: 0.2 # PPO ratio clip [1-eps, 1+eps]
+  ent_coef: 0.01 # entropy bonus weight (exploration)
+  vf_coef: 0.5 # critic loss weight
+  max_grad_norm: 0.5 # global gradient norm clip
+
+model:
+  kind: mlp # mlp | cnn_gru
+  hidden: 256 # hidden layer width
+
+log:
+  updates_per_chunk: 50 # updates per jit call; log + checkpoint between chunks
