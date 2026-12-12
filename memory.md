@@ -176,7 +176,12 @@ _Last updated: 2026-12-11_
 - **2.6 experiment log written by Claude** (`documents/notes/phase2_experiments.md`): 3 runs + cross-map matrix (open model: wide_barrier 0.02, pillars 0.00; pillars model: open 0.34; curriculum: all 1.00). Not committed; the user opens the PR next.
 - **Next (proposed, 2026-12-11):** 1) 2.6 experiment notes `documents/notes/faz2_deneyler.md` (3 runs); 2) PR `mozkaya_new` → `integration`; 3) 2.7 CNN+GRU (+2.8.2), gate GRU 1v0 ctf_pillars ≥90%. Ask the friend for stage 2–4 maps (labyrinths/dead ends) so GRU vs MLP is visible. Then Phase 3.
 
-## Working rules
+- **2.7 started (2026-12-12). The user implements again; Claude explains and gives verified code in chat** (prototyped in the scratchpad first).
+  - 2.7.1+2.7.2 given: `src/models/rnn.py` (`ScannedRNN` nn.scan GRU with reset; `split_obs`; `Encoder` Conv1D 32 k5 VALID ×2 + self Dense64 → Dense256, `num_rays=0` for toy; `RecurrentActorCritic(carry, (obs, resets)) -> carry, logits, value`, time-major, shared trunk; `initial_carry`), `make_model(..., num_rays=90)` with kind `gru`, `tests/test_rnn.py` (5) + one make_model assert.
+  - 2.7.1+2.7.2 written by the user; Claude fixed `resets[: None]` → `resets[:, None]` on request. 11 passed.
+  - 2.7.3+2.7.4 given in chat (verified on a scratchpad copy, 154 passed): `Transition.reset`, `RunnerState.hstate/last_done`, `act_step`/`forward`/`loss_fn(..., hstate0=None)`, `ppo_loss(params, forward, ...)`, minibatches over sequences (B axis) with `init_hstate`, GAE bootstrap via `act_step`, checkpoint saves hstate/last_done, `CTFEnv.num_rays`, toy `hide_target` (GRU 1.00 vs MLP 0.68), 5 GRU tests in test_ppo.
+  - Next: 2.7.5 `f2_1v0_gru.yaml` + GRU curriculum run; 2.8.2 GRU in policy.py/play.py.
+
 - The user does everything (code, files, git). Claude explains, reviews and answers, and acts only on explicit requests. This file is the one exception.
 - Go phase by phase. One commit per sub-phase, made by the user.
 - Guidance style: learn by writing, not by reading external source code. For each step Claude gives the goal, **why it's needed and where it's used in the project**, near-final code (in chat) and a short explanation. The user types it in. No quizzes or exercises.
