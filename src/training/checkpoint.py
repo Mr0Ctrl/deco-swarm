@@ -40,7 +40,8 @@ def git_info():
 def _to_saveable(runner):
     # typed PRNG keys can't be serialized directly; store their raw uint32 data
     return {"train_state": runner.train_state, "env_state": runner.env_state,
-            "last_obs": runner.last_obs, "key": jax.random.key_data(runner.key)}
+            "last_obs": runner.last_obs, "hstate": runner.hstate, "last_done": runner.last_done,
+            "key": jax.random.key_data(runner.key)}
 
 
 def _atomic_write(path: Path, data: bytes):
@@ -85,5 +86,6 @@ def load_checkpoint(ckpt_dir, target_runner):
     data = (Path(ckpt_dir) / f"{CKPT_NAME}.msgpack").read_bytes()
     state = serialization.from_bytes(_to_saveable(target_runner), data)
     runner = target_runner._replace(train_state=state["train_state"], env_state=state["env_state"],
-                                    last_obs=state["last_obs"], key=jax.random.wrap_key_data(state["key"]))
+                                    last_obs=state["last_obs"], hstate=state["hstate"],
+                                    last_done=state["last_done"], key=jax.random.wrap_key_data(state["key"]))
     return runner, meta

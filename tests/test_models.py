@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 
 from src.configs import load_all
-from src.models import ACTION_DIMS, ActorCritic, MultiCategorical, make_model
+from src.models import ACTION_DIMS, ActorCritic, MultiCategorical, make_model, RecurrentActorCritic
 
 MAX_ENTROPY = 3 * np.log(3) + np.log(2)   # uniform over (3, 3, 3, 2) ~ 3.989
 OBS = 909
@@ -56,5 +56,6 @@ def test_actor_critic_shapes_and_initial_entropy():
 
 def test_make_model():
     assert isinstance(make_model(CFG.train.model), ActorCritic)
+    assert isinstance(make_model(CFG.train.model.__class__(kind="gru", hidden=8)), RecurrentActorCritic)
     with pytest.raises(ValueError, match="cnn_gru"):
         make_model(CFG.train.model.__class__(kind="cnn_gru", hidden=8))

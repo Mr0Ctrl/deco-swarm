@@ -3,6 +3,7 @@ import dataclasses
 from pathlib import Path
 
 import jax
+import jax.numpy as jnp
 import numpy as np
 import pytest
 
@@ -10,7 +11,7 @@ from src.configs import compile_arena, load_all
 from src.envs import CTFEnv
 from src.models import ACTION_DIMS
 from src.training.checkpoint import CheckpointError, save_checkpoint
-from src.training.policy import load_policy, load_run, make_act
+from src.training.policy import initial_hstate, load_policy, load_run, make_act
 from src.training.ppo import make_train
 
 CONFIGS = Path(__file__).resolve().parents[1] / "configs"
@@ -52,7 +53,10 @@ def test_act_shapes_and_ranges(trained_run):
     pol = load_policy(run, env.obs_size)
     obs, _ = env.reset(jax.random.key(1))
     for greedy in (False, True):
-        action, value, probs = make_act(pol, greedy)(pol.params, obs, jax.random.key(2))
+        h0 = initial_hstate(pol, env.num_agents)
+        h, action, value, probs = make_act(pol, greedy)(pol.params, h0, obs, jnp.ones(env.num_agents, bool),
+                                                        jax.random.key(2))
+        assert h.shape == h0.shape
         assert action.shape == (env.num_agents, 4) and value.shape == (env.num_agents,)
         assert np.all(np.asarray(action) >= 0) and np.all(np.asarray(action) < np.array(ACTION_DIMS))
         for p, d in zip(probs, ACTION_DIMS):
@@ -65,3 +69,26 @@ def test_act_shapes_and_ranges(trained_run):
 def test_missing_run_raises(tmp_path):
     with pytest.raises(CheckpointError):
         load_policy(tmp_path, 909)
+
+
+def test_gru_policy_loads_and_carries_memory(tmp_path):
+    """2.8.2: a GRU run plays in the viewer: memory goes in and out, reset wipes it."""
+    cfg = tiny_cfg()
+    cfg = dataclasses.replace(cfg, train=dataclasses.replace(cfg.train, model=dataclasses.replace(cfg.train.model, kind="gru")))
+    env = CTFEnv(cfg, compile_arena(CONFIGS / "maps" / "ctf_open.yaml", cfg.simulation.physics))
+    tr = make_train(cfg.train, env)
+    runner, _ = tr.train_chunk(tr.init(jax.random.key(0)))
+    save_checkpoint(tmp_path / "ckpt", runner, update=1, env_steps=32, cfg=cfg,
+                    extra={"exp": "gru", "map": "ctf_open", "seed": 0})
+    pol = load_policy(tmp_path, env.obs_size)
+    assert pol.recurrent
+    act = make_act(pol)
+    obs, _ = env.reset(jax.random.key(1))
+    n, key = env.num_agents, jax.random.key(2)
+    h0 = initial_hstate(pol, n)
+    h1, *_ = act(pol.params, h0, obs, jnp.ones(n, bool), key)
+    assert h1.shape == (n, 16) and not np.allclose(h1, 0.0)          # the memory was written
+    h_keep, *_ = act(pol.params, h1, obs, jnp.zeros(n, bool), key)
+    h_reset, *_ = act(pol.params, h1, obs, jnp.ones(n, bool), key)
+    np.testing.assert_allclose(h_reset, h1, atol=1e-6)               # reset = same as from empty memory
+    assert not np.allclose(h_keep, h1)                               # no reset: old memory matters

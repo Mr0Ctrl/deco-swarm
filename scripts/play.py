@@ -31,7 +31,7 @@ import pygame
 from src.configs import compile_arena, load_all
 from src.envs import CTFEnv
 from src.rendering import Camera, PygameRenderer, rays_from_obs
-from src.training.policy import load_policy, load_run, make_act
+from src.training.policy import initial_hstate, load_policy, load_run, make_act
 
 # HUD names of each action head's choices (SIM_CONTRACT action layout)
 HEADS = (("move", ("-", "fwd", "back")), ("strafe", ("-", "left", "right")),
@@ -102,9 +102,11 @@ def main(argv=None) -> None:
     if args.policy:
         policy = load_policy(args.policy, env.obs_size)
         act = make_act(policy, greedy=args.greedy)
+        hstate = initial_hstate(policy, n)   # GRU memory of every agent
         print(f"policy: {args.policy} (update {policy.meta['update']}, {policy.meta['env_steps']:,} env steps)"
               f" on {map_name}")
     takeover = policy is None   # True: watched agent follows the keyboard
+    new_match = True            # the next decision wipes the GRU memory (match start / F2 / auto-reset)
     value, probs = 0.0, None
     ep_return = np.zeros(n, np.float32)
 
@@ -139,6 +141,7 @@ def main(argv=None) -> None:
                     key, k = jax.random.split(key)
                     obs, state = reset(k)
                     ep_return[:] = 0.0
+                    new_match = True
                 elif event.key == pygame.K_h and policy is not None:
                     takeover = not takeover
                 elif event.key == pygame.K_c:
@@ -157,7 +160,8 @@ def main(argv=None) -> None:
         if frame % decision_every == 0:   # 10 Hz decisions, 60 Hz physics
             if policy is not None:
                 key, k = jax.random.split(key)
-                a, v, p = act(policy.params, obs, k)
+                hstate, a, v, p = act(policy.params, hstate, obs, jnp.full(n, new_match), k)
+                new_match = False
                 actions = np.array(a, np.int32)
                 value, probs = float(v[watched]), [np.asarray(h[watched]) for h in p]
             elif args.mode == "random":
@@ -177,6 +181,7 @@ def main(argv=None) -> None:
             print("match over (" + ("score limit" if bool(term) else "time limit") + "), final score",
                   info["score"].tolist(), "| return", np.round(ep_return, 2).tolist())
             ep_return[:] = 0.0
+            new_match = True
 
         if follow:
             camera.follow(np.asarray(state.pos[watched]), smoothing=0.1)

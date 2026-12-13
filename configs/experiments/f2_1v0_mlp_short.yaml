@@ -1,0 +1,15 @@
+# Short MLP run on the 5-stage nav_1v0 curriculum (friend's stage 2-4 maps), compare with f2_1v0_gru_short.
+environment:
+  episode:
+    team_size: 1
+    max_steps: 600
+    score_limit: 1
+    opponents: none
+
+train:
+  ppo:
+    total_timesteps: 20_000_000 # GRU ~10 min, MLP ~2 min (same samples for a fair comparison)
+  model:
+    kind: mlp
+  log:
+    updates_per_chunk: 10 # 1.3M steps per chunk: the curriculum can check/advance often in a short run

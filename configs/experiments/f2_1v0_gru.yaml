@@ -1,0 +1,15 @@
+# 1v0 flag-to-base with the recurrent model (1D-CNN over rays + GRU memory), Phase 2.7.
+# Use with the map curriculum: scripts/train.py --exp f2_1v0_gru --curriculum nav_1v0
+environment:
+  episode:
+    team_size: 1
+    max_steps: 600
+    score_limit: 1
+    opponents: none
+
+train:
+  ppo:
+    total_timesteps: 150_000_000 # 4 stages incl. dead ends; ~60 min at ~43k SPS, train until stable
+    num_minibatches: 8 # GRU minibatch = whole sequences; 4 needs >6 GB on an 8 GB GPU
+  model:
+    kind: gru # hidden = GRU memory size (train.yaml: 256)

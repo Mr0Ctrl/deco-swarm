@@ -47,7 +47,7 @@ def main(argv=None):
     if args.map and args.curriculum:
         ap.error("give --map or --curriculum, not both")
 
-    stage = 0
+    stage, stage_chunks = 0, 0
     if args.resume:
         run_dir = Path(args.resume)
         cfg = load_run_config(run_dir)                       # the run's own config, not today's files
@@ -55,6 +55,7 @@ def main(argv=None):
         exp, seed = meta["exp"], meta["seed"]
         curr = curriculum_from_dict(meta["curriculum"]) if "curriculum" in meta else single_map(meta["map"])
         stage = meta.get("stage", 0)
+        stage_chunks = meta.get("stage_chunks", 0)
     else:
         exp, seed = args.exp, args.seed
         cfg = load_all(ROOT / "configs", experiment=exp)
@@ -73,7 +74,7 @@ def main(argv=None):
     runner = set_map_probs(runner, curr.probs(stage))
 
     eval_maps = curr.eval_maps
-    evaluate = (make_evaluator(env, runner.train_state.apply_fn, curr.ids(eval_maps), curr.eval_envs)
+    evaluate = (make_evaluator(env, trainer.act_step, trainer.initial_hstate, curr.ids(eval_maps), curr.eval_envs)
                 if eval_maps else None)
     eval_key = jax.random.key(seed + 1_000_003)
 
@@ -115,14 +116,16 @@ def main(argv=None):
                         for i, m in enumerate(curr.maps) if m not in eval_maps})
             row.update({f"eval/{short_name(m)}": r for m, r in eval_rates.items()})
             curr_logger.log(env_steps, row)
-            advanced = curr.ready_to_advance(stage, stage_rate, stage_eps, eval_rates)
+            stage_chunks += 1
+            advanced = curr.ready_to_advance(stage, stage_rate, stage_eps, eval_rates, stage_chunks)
+            forced = advanced and not curr.ready_to_advance(stage, stage_rate, stage_eps, eval_rates)  # gate not met
             if advanced:
-                stage += 1
+                stage, stage_chunks = stage + 1, 0
                 runner = set_map_probs(runner, curr.probs(stage))
 
             save_checkpoint(run_dir / "ckpt", runner, update=update, env_steps=env_steps, cfg=cfg,
                             extra={"exp": exp, "map": curr.stages[stage].train[0], "seed": seed,
-                                   "curriculum": curr.to_dict(), "stage": stage})
+                                   "curriculum": curr.to_dict(), "stage": stage, "stage_chunks": stage_chunks})
 
             ended = metrics["episodes"] > 0
             last = lambda k: float(metrics[k][ended][-1]) if ended.any() else float("nan")
@@ -134,7 +137,8 @@ def main(argv=None):
                   f"kl {float(metrics['approx_kl'][-1]):.4f} | {sps / 1e3:6.1f}k SPS"
                   + (f" | eval {evals}" if evals else ""))
             if advanced:
-                print(f">>> stage {stage}: {curr.stages[stage].name} ({', '.join(curr.stages[stage].train)})")
+                why = " (time limit, gate not met)" if forced else ""
+                print(f">>> stage {stage}: {curr.stages[stage].name}{why} ({', '.join(map(short_name, curr.stages[stage].train))})")
             chunks_done += 1
             if args.max_chunks and chunks_done >= args.max_chunks:
                 break

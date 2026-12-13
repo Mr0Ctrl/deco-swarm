@@ -18,15 +18,20 @@ class ReachTargetEnv:
     Optimal policy: always step toward the target. Random policy often times out.
     """
 
-    def __init__(self, size=8, max_steps=20, step_penalty=0.01):
+    def __init__(self, size=8, max_steps=20, step_penalty=0.01, hide_target=False):
+        """hide_target: the target is shown only on the first step, so it must be remembered (GRU test)."""
         self.size, self.max_steps, self.step_penalty = size, max_steps, step_penalty
+        self.hide_target = hide_target
         self.num_agents = 1
         self.obs_size = 2
         self.action_dims = (2,)    # 0 = left, 1 = right
 
     def _obs(self, s):
         scale = self.size - 1
-        return jnp.stack([s.pos / scale, s.target / scale], axis=-1).astype(jnp.float32)   # (1, 2)
+        target = s.target / scale
+        if self.hide_target:
+            target = jnp.where(s.step == 0, target, -1.0)   # -1 = "not shown"
+        return jnp.stack([s.pos / scale, target], axis=-1).astype(jnp.float32)   # (1, 2)
 
     def reset(self, key):
         k_pos, k_off = jax.random.split(key)

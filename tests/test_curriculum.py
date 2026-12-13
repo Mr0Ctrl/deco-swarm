@@ -32,7 +32,9 @@ def two_map_env(cfg=CFG, probs=None):
 # ---- curriculum file ----
 def test_nav_curriculum_loads_and_compiles():
     arenas = compile_maps(NAV, MAPS, CFG.simulation.physics)
-    assert len(arenas) == len(NAV.maps) and NAV.eval_maps == ("stage1_single/s1_eval_diamond",)
+    assert len(arenas) == len(NAV.maps) and NAV.eval_maps == (
+        "stage1_single/s105_eval_diamond", "stage2_multi/s205_eval_scatter", "stage3_corridors/s305_eval_narow_lanes",
+        "stage4_deadends/s405_eval_labyrinth", "stage4_deadends/s4_eval_center_trap")
     for k in range(len(NAV.stages)):
         p = NAV.probs(k)
         assert p.sum() == pytest.approx(1.0) and p[NAV.ids(NAV.eval_maps)].sum() == 0   # never train on eval
@@ -58,6 +60,13 @@ def test_ready_to_advance():
     assert not c.ready_to_advance(0, 0.95, 200, {"e": 0.5})             # does not generalize yet
     assert not c.ready_to_advance(0, float("nan"), 200, {"e": 0.92})
     assert not c.ready_to_advance(1, 1.0, 1000, {})                     # last stage
+
+
+def test_stage_time_limit():
+    c = Curriculum((Stage("a", ("m0",), ("e",)), Stage("b", ("m1",))), max_chunks_per_stage=3)
+    assert not c.ready_to_advance(0, 0.2, 200, {"e": 0.0}, chunks_in_stage=2)
+    assert c.ready_to_advance(0, 0.2, 200, {"e": 0.0}, chunks_in_stage=3)    # gate not met, time is up
+    assert not c.ready_to_advance(1, 0.2, 200, {}, chunks_in_stage=99)       # never past the last stage
 
 
 # ---- multi-map env ----
@@ -112,5 +121,15 @@ def test_evaluator_shape_and_range():
     env = two_map_env(short_episodes(CFG, max_steps=5))
     tr = tiny_trainer(env)
     runner = tr.init(jax.random.key(0))
-    rates = make_evaluator(env, runner.train_state.apply_fn, [0, 1], 4)(runner.train_state.params, jax.random.key(1))
+    rates = make_evaluator(env, tr.act_step, tr.initial_hstate, [0, 1], 4)(runner.train_state.params, jax.random.key(1))
     assert rates.shape == (2,) and np.all((np.asarray(rates) >= 0) & (np.asarray(rates) <= 1))
+
+
+def test_evaluator_runs_gru():
+    env = two_map_env(short_episodes(CFG, max_steps=5))
+    t = CFG.train
+    ppo = dataclasses.replace(t.ppo, num_envs=8, num_steps=16, num_minibatches=2, total_timesteps=8 * 16 * 2)
+    tr = make_train(dataclasses.replace(t, ppo=ppo, model=dataclasses.replace(t.model, kind="gru", hidden=16)), env)
+    runner = tr.init(jax.random.key(0))
+    rates = make_evaluator(env, tr.act_step, tr.initial_hstate, [0, 1], 4)(runner.train_state.params, jax.random.key(1))
+    assert rates.shape == (2,) and np.all(np.isfinite(np.asarray(rates)))

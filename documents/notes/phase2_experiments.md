@@ -89,9 +89,103 @@ Each final model was played on every map. **Bold** marks the maps a model was tr
 
 An early checkpoint makes the same point. In a short curriculum test, the model after 6.5M steps on `ctf_open` alone already reached 0.94 on `s1_eval_diamond`. The final 52M-step `ctf_open` model fails on other maps. So the longer a model trains on a single map, the more it over-fits: entropy drops and the policy turns into a fixed route.
 
+## Run 4: GRU on the 3-stage curriculum
+
+- **Run:** `runs/20261212-145420_f2_1v0_gru`
+- **Command:** `train.py --exp f2_1v0_gru --curriculum nav_1v0`
+- **Curriculum:** `nav_1v0` with 3 stages (open → single_obstacle → pillars)
+- **Model:** `kind: gru`
+  - Encoder: 1D-CNN over the 90 rays (Conv1D 32 k5 ×2, VALID) + Dense 64 on the self state → Dense 256
+  - GRU with 256 units; actor and critic heads on top of it
+  - 1.22M parameters, against 0.60M for the MLP
+- **Recurrent PPO:**
+  - the GRU memory is carried through the rollout and wiped at episode starts
+  - minibatches are whole 128-step sequences, re-run from the memory at the rollout start
+  - `num_minibatches: 8`, because 4 runs out of memory on the 8 GB GPU
+
+| Steps | Stage 0 → 1 | Stage 1 → 2 | Final success | Final ep_len | Final entropy | SPS | Time |
+|---|---|---|---|---|---|---|---|
+| 65.5M | 13.1M | 19.7M | 1.00 (all maps) | 107.5 | 0.67 | ~43k | ~26 min |
+
+- **Phase 2 gate passed:** GRU 1v0 on `ctf_pillars` reached 1.00, against the ≥ 0.9 target.
+- The GRU memorized the open map before it generalized:
+  - At 13.1M steps it had 1.00 on `ctf_open` but only 0.02 on the held-out `s1_eval_diamond`. The MLP was at 0.94 there at 6.5M.
+  - It generalized only once the obstacle maps arrived, reaching 1.00 on diamond.
+  - The larger model fits a single map more easily, so map diversity matters even more for it.
+- About 6× slower than the MLP per env step. XLA logs rematerialization and allocator warnings: a static memory estimate of 171–260 GiB that falls back without failing. These may cost speed but are not errors.
+- This run did 500 updates instead of 457 (whole chunks), and lr was already 0 for the last 43 of them. That bug is now fixed: `num_updates` is rounded up to whole chunks.
+
+## Dead-end test map
+
+`configs/maps/stage4_deadends/s4_eval_center_trap.yaml` is hand-made and never trained on.
+- A central divider plus two walls form a 9 m deep, 7 m wide pocket exactly on the straight line from base to enemy flag.
+- The way through is a 7 m gap at the top or bottom.
+- The rotated twin pocket faces the carrier on the way home.
+
+Models from Runs 1–4 on this map (256 episodes):
+
+| Model | Success | Median / p90 decision steps |
+|---|---|---|
+| Run 1: `ctf_open` only | 0.00 | – |
+| Run 2: `ctf_pillars` only | 0.28 | 275 / 519 |
+| Run 3: MLP curriculum (3 stages) | 1.00 | 163 / 235 |
+| Run 4: GRU curriculum (3 stages) | 0.73 | 340 / 512 |
+
+The GRU did worse than the MLP. No training map needed memory, so the GRU never learned to use it ("I already checked this pocket"). In the viewer it wanders in and out of the pocket.
+
+## Generated dead-end maps and a 4-stage curriculum
+
+- **Generator:** `src/configs/mapgen.py` + `scripts/generate_maps.py`. Maps are rotate_180 symmetric and built from:
+  - U-shaped pockets, 3.5–6 m wide and 5–9 m deep, open in one of 8 directions
+  - a **trap** pocket on the base → flag line, opening towards the own base (85% of maps)
+  - a centre divider, sometimes with arms that form two centre pockets
+  - straight walls
+- **Rules:**
+  - at least 3 m between structures and to the border, so every passage is wide enough and nothing gets closed off
+  - bases and spawns stay clear of walls
+  - every map has at least one dead end
+  - every map is reproducible from its seed
+- **Tests** (`tests/test_maps.py`), for every map in `configs/maps/`:
+  - it compiles
+  - every spawn can reach the enemy flag (grid BFS at agent radius)
+  - generated maps match their seed
+- **Maps:** 16 training maps `stage4_deadends/s4_gen_00..15` (seeds 0–15).
+- **`nav_1v0` gained a stage 3, `dead_ends`:**
+  - training: the 16 generated maps
+  - eval: `s4_eval_center_trap`
+  - 25% of resets still replay the earlier stages
+
+## Run 5 / Run 6: MLP vs GRU on the 4-stage curriculum
+
+| | Run 5: MLP | Run 6: GRU |
+|---|---|---|
+| Run | `runs/20261212-203636_f2_1v0_curriculum` | `runs/20261212-204854_f2_1v0_gru` |
+| Steps | 150.7M (1150 updates = 23 whole chunks) | 150.7M |
+| Stage 3 (dead ends) reached at | 26.2M | 32.8M |
+| Both evals (diamond, center_trap) at 1.00 from | 58.9M | 19.7M |
+| Final ep_len / entropy | 125.6 / 1.21 | 120.1 / 0.70 |
+| SPS / time | ~250k / ~10 min | ~40k / ~60 min |
+
+### Generalization to maps no model has seen
+
+Besides the curriculum maps, both models were tested on **8 freshly generated dead-end maps** (seeds 100–107, never used in any training run). Each cell is success / median decision steps, from 128 episodes per map with sampled actions.
+
+| Model | Old 7 maps | 16 `s4_gen` (train) | `center_trap` (eval) | **8 fresh maps** |
+|---|---|---|---|---|
+| Run 3: MLP, 3 stages | 1.00 / 110 | 0.91 / 142 (worst map 0.10) | 1.00 / 163 | 0.96 / 128 |
+| Run 4: GRU, 3 stages | 1.00 / 108 | 0.52 / 166 (worst map 0.00) | 0.78 / 320 | 0.53 / 143 |
+| **Run 5: MLP, 4 stages** | 1.00 / 112 | 1.00 / 133 | 1.00 / 130 | 0.994 / 124 (p90 225) |
+| **Run 6: GRU, 4 stages** | 1.00 / 107 | 1.00 / 127 | 1.00 / **121** | **0.999** / 123 (p90 206) |
+
+Conclusions:
+1. **Training on dead ends mattered most for the GRU.** On fresh maps it rose from 0.53 to 0.999. Its memory became useful once the training maps required it.
+2. **The GRU is now slightly ahead of the MLP.** It has the shortest median and p90 in every group and the highest success on fresh maps.
+   - The advantage is not uniform across maps. On `fresh_05`: MLP 0.95 / 181 steps, GRU 1.00 / 125. On `fresh_04`: GRU 168, MLP 138.
+3. **The gap is small, because these dead ends can still be solved without memory.** Pockets are 5–9 m deep and the rays see 25 m, so the agent can see that a pocket is closed before entering it. The MLP gets almost the same result at about 6× the speed.
+
 ## Open items / next experiments
 
-- **2.6.3, progress shaping** (`progress_weight > 0`): not run, because sparse rewards already learn. It is worth trying on harder maps if they stall.
-- **Harder maps** (stage 2–4: multiple obstacles, labyrinths, dead ends) are needed before the curriculum becomes a real challenge. With them we can test where the memoryless MLP breaks down.
-- **2.7, CNN + GRU:** compare against the MLP on the same curriculum. Phase 2 gate: GRU ≥90% on 1v0 `ctf_pillars`.
-- **Shorter curriculum runs:** for these maps 30–40M steps is enough (the lr annealing runs over `total_timesteps`).
+- **2.6.3, progress shaping** (`progress_weight > 0`): not run, because sparse rewards learn on every map so far.
+- **Maps that need memory:** nested pockets, long corridors and labyrinths whose exit can't be seen from outside (stage 5). These are needed to show a clear GRU advantage over the MLP.
+- **GRU speed:** in 1v0 half of the B rows are passive Blue agents that still go through the network. Skipping them would give about 2×. The XLA memory warnings may also be costing speed.
+- **Phase 3:** opponents, laser, 2v2.
