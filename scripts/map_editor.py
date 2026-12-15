@@ -561,13 +561,18 @@ class MapEditor:
         pygame.quit()
 
 
-def main() -> int:
-    parser = argparse.ArgumentParser(description="Interactive rotate_180 symmetric map editor.")
+def parse_args(argv=None) -> argparse.Namespace:
+    """Parse CLI arguments for the symmetric map editor."""
+    parser = argparse.ArgumentParser(description="Interactive symmetric map editor.")
     group = parser.add_mutually_exclusive_group(required=True)
     group.add_argument("--map", type=Path, help="Existing map YAML to edit")
     group.add_argument("--new", type=Path, help="Path for a new map YAML")
     parser.add_argument("--size", type=float, nargs=2, default=[60.0, 40.0], metavar=("W", "H"), help="Arena size in meters for --new")
-    args = parser.parse_args()
+    return parser.parse_args(argv)
+
+
+def main(argv=None) -> int:
+    args = parse_args(argv)
 
     cfg = load_all(ROOT / "configs")
     if args.map:

@@ -38,6 +38,41 @@ HEADS = (("move", ("-", "fwd", "back")), ("strafe", ("-", "left", "right")),
          ("turn", ("-", "left", "right")), ("fire", ("-", "fire")))
 
 
+@dataclasses.dataclass
+class ViewState:
+    """Mutable UI state for the interactive viewer loop."""
+    watched: int
+    takeover: bool
+    show_rays: bool = True
+    follow: bool = False
+    dragging: bool = False
+    new_match: bool = True
+    running: bool = True
+
+
+def parse_args(argv=None) -> argparse.Namespace:
+    """Parse and validate viewer CLI arguments."""
+    parser = argparse.ArgumentParser(description="DECO-SWARM v2 Interactive CTF Viewer")
+    parser.add_argument("--mode", choices=["human", "random"], default="human")
+    parser.add_argument("--map", default=None, help="name of a file in configs/maps/ "
+                        "(default: the run's map with --policy, else ctf_pillars)")
+    parser.add_argument("--team-size", type=int, default=None, choices=[1, 2, 3, 4, 5],
+                        help="default: environment.episode.team_size")
+    parser.add_argument("--agent", type=int, default=0, help="controlled/watched agent index")
+    parser.add_argument("--laser", action="store_true", help="enable the laser even if the config disables it")
+    parser.add_argument("--seed", type=int, default=0)
+    parser.add_argument("--max-frames", type=int, default=0, help="0 = run until closed")
+    parser.add_argument("--exp", default=None, help="experiment in configs/experiments/ (overrides base configs)")
+    parser.add_argument("--policy", default=None, help="run folder (runs/<run>): agents play the trained policy")
+    parser.add_argument("--live-agent", action="store_true",
+                        help="with --policy: use current configs/agent.yaml instead of the run's frozen agent config")
+    parser.add_argument("--greedy", action="store_true", help="with --policy: most likely action instead of sampling")
+    args = parser.parse_args(argv)
+    if args.policy and args.exp:
+        parser.error("--policy uses the run's own config; don't combine it with --exp")
+    return args
+
+
 def keyboard_action() -> list[int]:
     """Keys -> [move, strafe, turn, fire] (SIM_CONTRACT action layout)."""
     k = pygame.key.get_pressed()
@@ -63,56 +98,91 @@ def make_configs(cfg, team_size: int, laser: bool):
     )
 
 
-def main(argv=None) -> None:
-    parser = argparse.ArgumentParser(description="DECO-SWARM v2 Interactive CTF Viewer")
-    parser.add_argument("--mode", choices=["human", "random"], default="human")
-    parser.add_argument("--map", default=None, help="name of a file in configs/maps/ "
-                        "(default: the run's map with --policy, else ctf_pillars)")
-    parser.add_argument("--team-size", type=int, default=None, choices=[1, 2, 3, 4, 5],
-                        help="default: environment.episode.team_size")
-    parser.add_argument("--agent", type=int, default=0, help="controlled/watched agent index")
-    parser.add_argument("--laser", action="store_true", help="enable the laser even if the config disables it")
-    parser.add_argument("--seed", type=int, default=0)
-    parser.add_argument("--max-frames", type=int, default=0, help="0 = run until closed")
-    parser.add_argument("--exp", default=None, help="experiment in configs/experiments/ (overrides base configs)")
-    parser.add_argument("--policy", default=None, help="run folder (runs/<run>): agents play the trained policy")
-    parser.add_argument("--live-agent", action="store_true",
-                        help="with --policy: use current configs/agent.yaml instead of the run's frozen agent config")
-    parser.add_argument("--greedy", action="store_true", help="with --policy: most likely action instead of sampling")
-    args = parser.parse_args(argv)
-    if args.policy and args.exp:
-        parser.error("--policy uses the run's own config; don't combine it with --exp")
-
+def load_session(args: argparse.Namespace):
+    """Load configs, arena, CTFEnv, and optional trained policy."""
     if args.policy:
-        base_cfg, meta = load_run(args.policy)      # same config the policy was trained with
+        base_cfg, meta = load_run(args.policy)
         if args.live_agent:
             base_cfg = dataclasses.replace(base_cfg, agent=load_all(ROOT / "configs").agent)
         map_name = args.map or meta.get("map", "ctf_pillars")
     else:
         base_cfg = load_all(ROOT / "configs", experiment=args.exp)
         map_name = args.map or "ctf_pillars"
+
     team_size = args.team_size or base_cfg.environment.episode.team_size
     cfg = make_configs(base_cfg, team_size, args.laser)
     arena = compile_arena(ROOT / "configs" / "maps" / f"{map_name}.yaml", cfg.simulation.physics)
     env = CTFEnv(cfg, arena)
-    step = jax.jit(env.step)
-    reset = jax.jit(env.reset)
-    decision_every = base_cfg.environment.episode.action_repeat
-    tick_hz = cfg.simulation.physics.tick_hz
-    n = env.num_agents
-    watched = max(0, min(n - 1, args.agent))
 
-    policy = act = None
+    policy = act = hstate = None
     if args.policy:
         policy = load_policy(args.policy, env.obs_size)
         act = make_act(policy, greedy=args.greedy)
-        hstate = initial_hstate(policy, n)   # GRU memory of every agent
+        hstate = initial_hstate(policy, env.num_agents)
         print(f"policy: {args.policy} (update {policy.meta['update']}, {policy.meta['env_steps']:,} env steps)"
               f" on {map_name}")
-    takeover = policy is None   # True: watched agent follows the keyboard
-    new_match = True            # the next decision wipes the GRU memory (match start / F2 / auto-reset)
-    value, probs = 0.0, None
-    ep_return = np.zeros(n, np.float32)
+
+    return base_cfg, cfg, arena, env, policy, act, hstate
+
+
+def handle_events(view: ViewState, camera: Camera, env: CTFEnv, reset_fn, key, policy, obs, state, ep_return):
+    """Process pygame input events and return updated (key, obs, state)."""
+    for event in pygame.event.get():
+        if event.type == pygame.QUIT:
+            view.running = False
+        elif event.type == pygame.KEYDOWN:
+            if event.key == pygame.K_ESCAPE:
+                view.running = False
+            elif event.key == pygame.K_F1:
+                view.show_rays = not view.show_rays
+            elif event.key == pygame.K_F2:
+                key, k = jax.random.split(key)
+                obs, state = reset_fn(k)
+                ep_return[:] = 0.0
+                view.new_match = True
+            elif event.key == pygame.K_h and policy is not None:
+                view.takeover = not view.takeover
+            elif event.key == pygame.K_c:
+                view.follow = not view.follow
+            elif event.key == pygame.K_TAB:
+                view.watched = (view.watched + 1) % env.num_agents
+        elif event.type == pygame.MOUSEWHEEL:
+            camera.adjust_zoom(1.1 if event.y > 0 else 0.9)
+        elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 3:
+            view.dragging = True
+        elif event.type == pygame.MOUSEBUTTONUP and event.button == 3:
+            view.dragging = False
+        elif event.type == pygame.MOUSEMOTION and view.dragging:
+            camera.pan(event.rel[0], event.rel[1])
+    return key, obs, state
+
+
+def build_hud(args, cfg, env, state, view: ViewState, ep_return, policy, value: float, probs) -> list[str]:
+    """Build HUD overlay lines for the current frame."""
+    tick_hz = cfg.simulation.physics.tick_hz
+    team = "RED" if int(env.team[view.watched]) == 0 else "BLUE"
+    secs = int(state.step) / tick_hz
+    mode = ("HUMAN" if view.takeover else "AI") + (" greedy" if args.greedy else "") if policy else args.mode
+    hud = [
+        f"Mode: {mode} | Agent: {env.agents[view.watched]} ({team}) | Laser: {'ON' if cfg.agent.tagger.enabled else 'OFF'}",
+        f"Time: {secs:5.1f}s / {cfg.environment.episode.max_steps / tick_hz:.0f}s"
+        f" | Follow(C): {'ON' if view.follow else 'OFF'} | Rays(F1): {'ON' if view.show_rays else 'OFF'}",
+        "Controls: WASD Move | QE Turn | Space Tag | Tab Agent | F2 Reset | Wheel Zoom | RMB Pan"
+        + (" | H Take over" if policy else ""),
+        f"Return: {ep_return[view.watched]:+.2f}" + (f" | V(s): {value:+.2f}" if policy else ""),
+    ]
+    if policy is not None and probs is not None:
+        hud += [f"{name:6s} " + "  ".join(f"{lbl}:{pr:.2f}" for lbl, pr in zip(labels, probs[i]))
+                for i, (name, labels) in enumerate(HEADS)]
+    return hud
+
+
+def main(argv=None) -> None:
+    args = parse_args(argv)
+    base_cfg, cfg, arena, env, policy, act, hstate = load_session(args)
+    step, reset = jax.jit(env.step), jax.jit(env.reset)
+    decision_every = base_cfg.environment.episode.action_repeat
+    n = env.num_agents
 
     key = jax.random.key(args.seed)
     key, k = jax.random.split(key)
@@ -123,57 +193,30 @@ def main(argv=None) -> None:
     camera = Camera(sc.width_px, sc.height_px, x=float(arena.size[0]) / 2, y=float(arena.size[1]) / 2,
                     zoom=cam.default_zoom, min_zoom=cam.min_zoom, max_zoom=cam.max_zoom,
                     pixels_per_meter=cam.pixels_per_meter)
+    clock, rng = pygame.time.Clock(), np.random.default_rng(args.seed)
 
-    clock = pygame.time.Clock()
-    rng = np.random.default_rng(args.seed)
-    show_rays, follow, dragging = True, False, False
-    frame = 0
+    view = ViewState(watched=max(0, min(n - 1, args.agent)), takeover=policy is None)
+    ep_return = np.zeros(n, np.float32)
     actions = np.zeros((n, 4), np.int32)
+    value, probs, frame = 0.0, None, 0
 
-    running = True
-    while running:
+    while view.running:
         clock.tick(sc.fps)
-        for event in pygame.event.get():
-            if event.type == pygame.QUIT:
-                running = False
-            elif event.type == pygame.KEYDOWN:
-                if event.key == pygame.K_ESCAPE:
-                    running = False
-                elif event.key == pygame.K_F1:
-                    show_rays = not show_rays
-                elif event.key == pygame.K_F2:
-                    key, k = jax.random.split(key)
-                    obs, state = reset(k)
-                    ep_return[:] = 0.0
-                    new_match = True
-                elif event.key == pygame.K_h and policy is not None:
-                    takeover = not takeover
-                elif event.key == pygame.K_c:
-                    follow = not follow
-                elif event.key == pygame.K_TAB:
-                    watched = (watched + 1) % n
-            elif event.type == pygame.MOUSEWHEEL:
-                camera.adjust_zoom(1.1 if event.y > 0 else 0.9)
-            elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 3:
-                dragging = True
-            elif event.type == pygame.MOUSEBUTTONUP and event.button == 3:
-                dragging = False
-            elif event.type == pygame.MOUSEMOTION and dragging:
-                camera.pan(event.rel[0], event.rel[1])
+        key, obs, state = handle_events(view, camera, env, reset, key, policy, obs, state, ep_return)
 
         if frame % decision_every == 0:   # 10 Hz decisions, 60 Hz physics
             if policy is not None:
                 key, k = jax.random.split(key)
-                hstate, a, v, p = act(policy.params, hstate, obs, jnp.full(n, new_match), k)
-                new_match = False
+                hstate, a, v, p = act(policy.params, hstate, obs, jnp.full(n, view.new_match), k)
+                view.new_match = False
                 actions = np.array(a, np.int32)
-                value, probs = float(v[watched]), [np.asarray(h[watched]) for h in p]
+                value, probs = float(v[view.watched]), [np.asarray(h[view.watched]) for h in p]
             elif args.mode == "random":
                 actions = rng.integers(0, env.action_dims, size=(n, 4)).astype(np.int32)
             else:
                 actions = np.zeros((n, 4), np.int32)
-            if takeover and args.mode == "human":
-                actions[watched] = keyboard_action()
+            if view.takeover and args.mode == "human":
+                actions[view.watched] = keyboard_action()
 
         key, k = jax.random.split(key)
         obs, state, reward, term, trunc, info = step(k, state, jnp.asarray(actions))
@@ -181,33 +224,19 @@ def main(argv=None) -> None:
         frame += 1
         if bool(info["events"].captured.any()):
             print("capture! score", info["score"].tolist())
-        if bool(term) or bool(trunc):   # the env has already started a new match
+        if bool(term) or bool(trunc):
             print("match over (" + ("score limit" if bool(term) else "time limit") + "), final score",
                   info["score"].tolist(), "| return", np.round(ep_return, 2).tolist())
             ep_return[:] = 0.0
-            new_match = True
+            view.new_match = True
 
-        if follow:
-            camera.follow(np.asarray(state.pos[watched]), smoothing=0.1)
-
-        team = "RED" if int(env.team[watched]) == 0 else "BLUE"
-        secs = int(state.step) / tick_hz
-        mode = ("HUMAN" if takeover else "AI") + (" greedy" if args.greedy else "") if policy else args.mode
-        hud = [
-            f"Mode: {mode} | Agent: {env.agents[watched]} ({team}) | Laser: {'ON' if cfg.agent.tagger.enabled else 'OFF'}",
-            f"Time: {secs:5.1f}s / {cfg.environment.episode.max_steps / tick_hz:.0f}s"
-            f" | Follow(C): {'ON' if follow else 'OFF'} | Rays(F1): {'ON' if show_rays else 'OFF'}",
-            "Controls: WASD Move | QE Turn | Space Tag | Tab Agent | F2 Reset | Wheel Zoom | RMB Pan"
-            + (" | H Take over" if policy else ""),
-            f"Return: {ep_return[watched]:+.2f}" + (f" | V(s): {value:+.2f}" if policy else ""),
-        ]
-        if policy is not None and probs is not None:
-            hud += [f"{name:6s} " + "  ".join(f"{lbl}:{pr:.2f}" for lbl, pr in zip(labels, probs[i]))
-                    for i, (name, labels) in enumerate(HEADS)]
-        renderer.render(camera, env, state, rays=rays_from_obs(obs, env), watched_idx=watched,
-                        show_rays=show_rays, fps=clock.get_fps(), hud_lines=hud)
+        if view.follow:
+            camera.follow(np.asarray(state.pos[view.watched]), smoothing=0.1)
+        hud = build_hud(args, cfg, env, state, view, ep_return, policy, value, probs)
+        renderer.render(camera, env, state, rays=rays_from_obs(obs, env), watched_idx=view.watched,
+                        show_rays=view.show_rays, fps=clock.get_fps(), hud_lines=hud)
         if args.max_frames and frame >= args.max_frames:
-            running = False
+            view.running = False
 
     renderer.close()
 
