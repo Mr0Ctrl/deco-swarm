@@ -76,6 +76,8 @@ def main(argv=None) -> None:
     parser.add_argument("--max-frames", type=int, default=0, help="0 = run until closed")
     parser.add_argument("--exp", default=None, help="experiment in configs/experiments/ (overrides base configs)")
     parser.add_argument("--policy", default=None, help="run folder (runs/<run>): agents play the trained policy")
+    parser.add_argument("--live-agent", action="store_true",
+                        help="with --policy: use current configs/agent.yaml instead of the run's frozen agent config")
     parser.add_argument("--greedy", action="store_true", help="with --policy: most likely action instead of sampling")
     args = parser.parse_args(argv)
     if args.policy and args.exp:
@@ -83,6 +85,8 @@ def main(argv=None) -> None:
 
     if args.policy:
         base_cfg, meta = load_run(args.policy)      # same config the policy was trained with
+        if args.live_agent:
+            base_cfg = dataclasses.replace(base_cfg, agent=load_all(ROOT / "configs").agent)
         map_name = args.map or meta.get("map", "ctf_pillars")
     else:
         base_cfg = load_all(ROOT / "configs", experiment=args.exp)
