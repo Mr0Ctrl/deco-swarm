@@ -54,7 +54,7 @@ def parse_args(argv=None) -> argparse.Namespace:
     """Parse and validate viewer CLI arguments."""
     parser = argparse.ArgumentParser(description="DECO-SWARM v2 Interactive CTF Viewer")
     parser.add_argument("--mode", choices=["human", "random"], default="human")
-    parser.add_argument("--map", default=None, help="name of a file in configs/maps/ "
+    parser.add_argument("--map", default=None, help="map YAML path (like map_editor.py) or name in configs/maps/ "
                         "(default: the run's map with --policy, else ctf_pillars)")
     parser.add_argument("--team-size", type=int, default=None, choices=[1, 2, 3, 4, 5],
                         help="default: environment.episode.team_size")
@@ -98,6 +98,17 @@ def make_configs(cfg, team_size: int, laser: bool):
     )
 
 
+def resolve_map_path(map_arg: str) -> Path:
+    """Resolve a map YAML from a file path (like map_editor.py) or a name under configs/maps/."""
+    p = Path(map_arg)
+    if p.is_file():
+        return p
+    rel = ROOT / "configs" / "maps" / map_arg
+    if rel.is_file():
+        return rel
+    return ROOT / "configs" / "maps" / f"{map_arg}.yaml"
+
+
 def load_session(args: argparse.Namespace):
     """Load configs, arena, CTFEnv, and optional trained policy."""
     if args.policy:
@@ -111,7 +122,7 @@ def load_session(args: argparse.Namespace):
 
     team_size = args.team_size or base_cfg.environment.episode.team_size
     cfg = make_configs(base_cfg, team_size, args.laser)
-    arena = compile_arena(ROOT / "configs" / "maps" / f"{map_name}.yaml", cfg.simulation.physics)
+    arena = compile_arena(resolve_map_path(map_name), cfg.simulation.physics)
     env = CTFEnv(cfg, arena)
 
     policy = act = hstate = None
