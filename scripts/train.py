@@ -24,6 +24,7 @@ import yaml
 from src.configs import load_all
 from src.envs import CTFEnv
 from src.training.checkpoint import load_checkpoint, load_meta, save_checkpoint
+from src.training.policy import load_policy
 from src.training.curriculum import (compile_maps, curriculum_from_dict, load_curriculum, make_evaluator,
                                      set_map_probs, short_name, single_map)
 from src.training.ppo import make_train
@@ -39,11 +40,14 @@ def main(argv=None):
     ap.add_argument("--curriculum", help="file in configs/curricula/ without .yaml (new curriculum run)")
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--resume", help="run folder to continue (config, maps, stage and seed come from it)")
+    ap.add_argument("--init-from", help="run folder to initialize weights from for a new fine-tune run")
     ap.add_argument("--runs-dir", default=str(ROOT / "runs"))
     ap.add_argument("--max-chunks", type=int, default=0, help="stop after this many chunks (0 = until the end)")
     args = ap.parse_args(argv)
     if bool(args.exp) == bool(args.resume):
         ap.error("give exactly one of --exp (new run) or --resume (continue a run)")
+    if args.resume and args.init_from:
+        ap.error("cannot combine --resume and --init-from")
     if args.map and args.curriculum:
         ap.error("give --map or --curriculum, not both")
 
@@ -71,6 +75,12 @@ def main(argv=None):
     if args.resume:
         runner, meta = load_checkpoint(run_dir / "ckpt", runner)
         update = meta["update"]
+    elif args.init_from:
+        src = load_policy(args.init_from, env.obs_size)
+        if src.recurrent != (cfg.train.model.kind == "gru") or src.cfg.train.model.hidden != cfg.train.model.hidden:
+            ap.error(f"--init-from model mismatch: source is {src.cfg.train.model}, current is {cfg.train.model}")
+        runner = runner._replace(train_state=runner.train_state.replace(params=src.params))
+        print(f"fine-tuning from {args.init_from} (update {src.meta['update']}, {src.meta['env_steps']:,} steps)")
     runner = set_map_probs(runner, curr.probs(stage))
 
     eval_maps = curr.eval_maps
