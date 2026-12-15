@@ -9,17 +9,20 @@
 
 All maps are validated by [`compile_arena`](../src/configs/arena.py). Every map YAML must obey:
 
-1. **`rotate_180` Symmetry (Required):**
-   Every point `(x, y)` must have a 180-degree rotated twin at `(W - x, H - y)` with heading `(h + 180) % 360`.
-   For a wall box `[x, y, w, h]`, its twin is `[W - x - w, H - y - h, w, h]`.
+1. **Team Symmetry (`rotate_180`, `mirror_x`, or `4-way`):**
+   Every map YAML declares `symmetry: rotate_180` (default), `mirror_x`, or `4-way`.
+   - **`rotate_180`:** Every point `(x, y)` has a twin at `(W - x, H - y)` with heading `(h + 180) % 360`; box `[x, y, w, h]` has twin `[W - x - w, H - y - h, w, h]`.
+   - **`mirror_x`:** Left–right mirror across `x = W / 2` (`(W - x, y)`, heading `(180 - h) % 360`).
+   - **`4-way`:** Satisfies both `rotate_180` and `mirror_x`.
+   - *(Runtime Augmentation)* During curriculum training, `CTFEnv(..., random_flip_y=True)` also applies a pure-JAX vertical mirror (`flip_arena_y`) on 50% of random resets.
 2. **Minimum Passage Width (`>= 2.5 m`):**
    Agents have `radius_m: 0.5` (`1.0 m` diameter).
    - **Tight choke / gate:** `2.5 – 3.0 m`
    - **Standard corridor / 2-agent passing:** `3.5 – 5.0 m`
 3. **Dead-End Geometry:**
-   Agents have a `180°` forward FOV (no rear rays) and turn at `200°/s`.
+   Agents have a forward ray fan (`120°` FOV in `configs/agent.yaml`, no rear rays) and turn at `200°/s`.
    - Keep dead-end **width `>= 3.5 m`** so an agent can turn around cleanly without scraping walls.
-   - Keep dead-end **depth `5 – 10 m`** (well within `max_range_m: 25.0`) so the agent sees the back wall and uses GRU memory to avoid re-entering checked alcoves.
+   - Keep dead-end **depth `5 – 10 m`** (within `max_range_m: 10.0`) so the agent sees the back wall and uses GRU memory to avoid re-entering checked alcoves.
    - Never place bases, flags, or spawns inside narrow traps (`< 2.5 m` clearance).
 4. **Segment Budget (`max_segments: 64`):**
    - Outer arena border = `4` segments.

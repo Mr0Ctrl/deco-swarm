@@ -36,7 +36,7 @@ Using `jax.jit(...).lower(...).compile().memory_analysis()` and targeted microbe
 | Full `train_chunk` (`updates_per_chunk = 1`) | `85.48 GiB` & `130.16 GiB` | `2.0350 GiB` |
 | Full `train_chunk` (`updates_per_chunk = 50`) | `85.48 GiB` & `130.16 GiB` | `2.0342 GiB` |
 
-**Finding:** `rollout`, `ScannedRNN` (GRU), and outer `train_chunk` loop length (`1` vs `50`) are **not** the source. The warning comes **solely from `Encoder`** ([src/models/rnn.py](../src/models/rnn.py)), which flattens `(T, b, 90, 10)` into `(16384, 90, 10)` for two `nn.Conv(32, kernel_size=(5,), padding="VALID")` layers.
+**Finding:** `rollout`, `ScannedRNN` (GRU), and outer `train_chunk` loop length (`1` vs `50`) are **not** the source. The warning comes **solely from `Encoder`** ([src/models/rnn.py](../../src/models/rnn.py)), which flattens `(T, b, 90, 10)` into `(16384, 90, 10)` for two `nn.Conv(32, kernel_size=(5,), padding="VALID")` layers.
 
 ### B. Testing `nn.remat(Encoder)` and `nn.scan` Over `T`
 | Variant | XLA Warnings | `temp_GiB` | 50 Grad Steps (`Encoder`) | Checkpoint Compatible? |

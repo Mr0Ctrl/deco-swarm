@@ -7,7 +7,7 @@
 | :--- | :--- |
 | 1–5: Setup, tests, simulation, config, speed benchmark | ✅ Working |
 | 6: Training | ✅ Works (Phase 2.4–2.5) |
-| 7: Testing a trained agent | ⏳ Not yet implemented (Phase 2.8) |
+| 7: Testing a trained agent | ✅ Works (Phase 2.8) |
 
 ---
 
@@ -15,7 +15,7 @@
 
 ```bash
 curl -LsSf https://astral.sh/uv/install.sh | sh        # if uv is not installed (reopen terminal afterward)
-git switch integration                                 # or if merged: git switch main
+git switch main                                        # switch to main branch
 uv sync                                                # Python 3.12 + all dependencies (versions from uv.lock)
 uv run python -c "import jax; print(jax.devices())"   # should show CudaDevice
 ```
