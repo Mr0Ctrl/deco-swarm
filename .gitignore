@@ -228,3 +228,4 @@ scratch/
 *.PDF
 # Training runs (TensorBoard logs, checkpoints, plots)
 runs/
+media/maps/

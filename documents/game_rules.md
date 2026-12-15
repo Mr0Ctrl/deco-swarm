@@ -2,7 +2,7 @@
 
 > Rules for the 2D Capture the Flag game. The rules are based on DeepMind's FTW CTF game (Jaderberg et al. 2018). Values not specified in the paper were chosen by us and are marked "our choice" below.
 > Numbers reflect the default values under `configs/`. Changing the config changes the game; this document is written against the code on the `integration` branch.
-> Technical definition of observations and actions (vector layout, dimensions): [`SIM_CONTRACT.md`](SIM_CONTRACT.md). Rationale behind decisions: [`new/integration_decisions.md`](new/integration_decisions.md).
+> Technical definition of observations and actions (vector layout, dimensions): [`SIM_CONTRACT.md`](SIM_CONTRACT.md).
 
 ---
 

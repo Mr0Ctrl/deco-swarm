@@ -205,3 +205,24 @@ def test_progress_telescopes_with_gamma_one():
         state = new_state
     phi_end = on._potential(state.pos, target, arena)[0]
     np.testing.assert_allclose(total, phi_end - phi_start, atol=1e-4)
+
+
+def test_random_flip_y():
+    chiral = compile_arena(CONFIGS / "maps" / "stage1_single" / "s102_center_wall.yaml", CFG.simulation.physics)
+    env = CTFEnv(CFG, chiral, random_flip_y=True)
+    flips = [bool(env.reset(jax.random.key(i))[1].flipped) for i in range(16)]
+    assert any(flips) and not all(flips)
+
+    k_t = jax.random.key(flips.index(True))
+    k_f = jax.random.key(flips.index(False))
+    _, s_t = env.reset(k_t)
+    _, s_f = env.reset(k_f)
+    H = float(chiral.size[1])
+    np.testing.assert_allclose(env.arena_of(s_f).segments[4], chiral.segments[4])
+    np.testing.assert_allclose(env.arena_of(s_t).segments[4], [
+        chiral.segments[4, 0], H - chiral.segments[4, 1],
+        chiral.segments[4, 2], H - chiral.segments[4, 3],
+    ])
+    # forced map_id (eval/viewer) never flips
+    _, s_eval = env.reset(k_t, map_id=0)
+    assert not bool(s_eval.flipped)
