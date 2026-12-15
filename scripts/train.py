@@ -159,7 +159,10 @@ def main(argv=None):
     cfg, curr, run_dir, env, trainer, runner, exp, seed, update, stage, stage_chunks = setup_run(args)
 
     eval_maps = curr.eval_maps
-    evaluate = make_evaluator(env, runner.train_state.apply_fn, curr.ids(eval_maps), curr.eval_envs) if eval_maps else None
+    evaluate = (
+        make_evaluator(env, trainer.act_step, trainer.initial_hstate, curr.ids(eval_maps), curr.eval_envs)
+        if eval_maps else None
+    )
     eval_key = jax.random.key(seed + 1_000_003)
 
     ppo, per_chunk = cfg.train.ppo, cfg.train.log.updates_per_chunk
