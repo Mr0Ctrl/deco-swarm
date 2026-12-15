@@ -74,7 +74,8 @@ def setup_run(args: argparse.Namespace):
         run_dir = make_run_dir(args.runs_dir, exp, cfg)
         (run_dir / "curriculum.yaml").write_text(yaml.safe_dump(curr.to_dict(), sort_keys=False))
 
-    env = CTFEnv(cfg, compile_maps(curr, MAPS, cfg.simulation.physics), map_probs=curr.probs(stage))
+    env = CTFEnv(cfg, compile_maps(curr, MAPS, cfg.simulation.physics), map_probs=curr.probs(stage),
+                 random_flip_y=True)
     trainer = make_train(cfg.train, env)
     runner = trainer.init(jax.random.key(seed))
     update = 0

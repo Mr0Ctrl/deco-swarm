@@ -4,7 +4,7 @@ import jax
 import jax.numpy as jnp
 
 from src.configs import ConfigError
-from src.configs.arena import Arena, stack_arenas
+from src.configs.arena import Arena, flip_arena_y, stack_arenas
 from src.configs.schema import Configs
 from src.sim.collision import collide
 from src.sim.kinematics import decode_actions, integrate
@@ -23,8 +23,9 @@ class CTFEnv:
     `state.map_id`; on (auto-)reset a new one is drawn with `state.map_probs`, so a curriculum
     changes the map mix by editing that array, without recompiling.
     """
-    def __init__(self, cfg: Configs, arenas, map_probs=None):
+    def __init__(self, cfg: Configs, arenas, map_probs=None, random_flip_y: bool = False):
         self.cfg = cfg
+        self.random_flip_y = random_flip_y
         arenas = [arenas] if isinstance(arenas, Arena) else list(arenas)
         self.num_maps = len(arenas)
         self.arenas = stack_arenas(arenas) # every leaf gets a leading (M,) axis
@@ -59,20 +60,29 @@ class CTFEnv:
 
     def arena_of(self, state) -> Arena:
         """The arena this state's match is played on."""
-        return jax.tree.map(lambda x: x[state.map_id], self.arenas)
+        a = jax.tree.map(lambda x: x[state.map_id], self.arenas)
+        if not self.random_flip_y:
+            return a
+        return jax.lax.cond(state.flipped, flip_arena_y, lambda x: x, a)
 
     # reset
     def reset(self, key, map_probs=None, map_id=None):
         """map_id: force a map (eval/viewer). Otherwise drawn from map_probs (default: self.map_probs)."""
         probs = self.map_probs if map_probs is None else map_probs
+        flipped = False
         if map_id is None:
             if self.num_maps == 1:
                 map_id = 0 # no extra key split: single-map envs keep their random stream
             else:
                 key, k = jax.random.split(key)
                 map_id = jax.random.categorical(k, jnp.log(probs)) # log(0) = -inf: never drawn
+            if self.random_flip_y:
+                key, k_flip = jax.random.split(key)
+                flipped = jax.random.bernoulli(k_flip)
         map_id = jnp.asarray(map_id, jnp.int32)
         a = jax.tree.map(lambda x: x[map_id], self.arenas)
+        if self.random_flip_y:
+            a = jax.lax.cond(flipped, flip_arena_y, lambda x: x, a)
         pos, heading = [], []
         for t, k in enumerate(jax.random.split(key, 2)):
             mask = a.spawn_mask[t]
@@ -81,7 +91,7 @@ class CTFEnv:
             pos.append(a.spawns[t, idx, :2])
             heading.append(a.spawns[t, idx, 2])
         state = initial_state(jnp.concatenate(pos), jnp.concatenate(heading), a.flag_stand,
-                              map_id, probs)._replace(alive=self.in_play)
+                              map_id, probs, flipped=flipped)._replace(alive=self.in_play)
         return self.get_obs(state), state
     
     # step
