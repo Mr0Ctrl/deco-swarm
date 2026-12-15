@@ -33,6 +33,34 @@ flowchart TD
   - **Critic:** `Dense(256) → ReLU → Dense(1)` scalar value estimate $V(s)$.
 - **Phase 3 MARL Extensions (Planned, dashed above):** Permutation-invariant **Attention / Pooling** over incoming teammate messages $m_t$, a continuous **Communication Head**, and a centralized **CTDE Critic** conditioned on global arena state during training.
 
+### Parameter Breakdown & Model Footprint
+
+#### 1. `RecurrentActorCritic` (`src/models/rnn.py`, `kind: gru`) — `1,224,716` parameters (`4.67 MiB` in `float32`)
+
+| Module / Layer | Input → Output Shape | Kernel / Bias Shapes | Parameters | Share |
+| :--- | :--- | :--- | ---: | ---: |
+| **Spatial `Conv_0`** (`k=5, VALID, ReLU`) | `(90, 10) → (86, 32)` | `(5, 10, 32)` + `(32,)` | `1,632` | `0.1%` |
+| **Spatial `Conv_1`** (`k=5, VALID, ReLU`) | `(86, 32) → (82, 32)` | `(5, 32, 32)` + `(32,)` | `5,152` | `0.4%` |
+| **Ego `Dense_0`** (`ReLU`) | `(9,) → (64,)` | `(9, 64)` + `(64,)` | `640` | `0.1%` |
+| **Latent Fusion `Dense_1`** (`ReLU`) | `(2688,) → (256,)` | `(2688, 256)` + `(256,)` | `688,384` | `56.2%` |
+| **Memory `ScannedRNN` (`GRUCell(256)`)** | `(256,), carry (256,) → (256,)` | 6× `(256, 256)` + 4× `(256,)` | `394,240` | `32.2%` |
+| **Actor Head** (`Dense(256) → Dense(11)`) | `(256,) → (256,) → (11,)` | `(256, 256)+(256,)` + `(256, 11)+(11,)` | `68,619` | `5.6%` |
+| **Critic Head** (`Dense(256) → Dense(1)`) | `(256,) → (256,) → (1,)` | `(256, 256)+(256,)` + `(256, 1)+(1,)` | `66,049` | `5.4%` |
+| **Total (`RecurrentActorCritic`)** | **`(909,) → (11,), (1,)`** | **26 parameter arrays** | **`1,224,716`** | **`100.0%`** |
+
+- **Where the weights live:** Over half (`56.2%`) of the parameters sit in the **Latent Fusion** projection (`2624 + 64 = 2688 → 256`), and nearly a third (`32.2%`) sit in the **`GRUCell(256)`** gates (`r`, `z`, `n` across input and hidden projections). The 1D-CNN itself is lightweight (`6,784` params, `0.6%`) because weights are shared across all `90` ray positions.
+- **Weight-only vs. Checkpoint size:** Raw `float32` parameters are `4.67 MiB`, while `Adam` training state stores weights + first/second moments (`~14.0 MiB` before `env_state` and `msgpack` overhead).
+
+#### 2. `ActorCritic` Baseline (`src/models/mlp.py`, `kind: mlp`) — `600,588` parameters (`2.29 MiB` in `float32`)
+
+Unlike the shared-backbone GRU model, the feed-forward baseline uses **two independent `tanh` MLPs** directly over the flat `909`-dim observation vector (no parameter sharing, no recurrent state):
+
+| Trunk | Architecture | Parameters | Share |
+| :--- | :--- | ---: | ---: |
+| **Actor MLP** | `909 → 256 (tanh) → 256 (tanh) → 11` | `301,579` | `50.2%` |
+| **Critic MLP** | `909 → 256 (tanh) → 256 (tanh) → 1` | `299,009` | `49.8%` |
+| **Total (`ActorCritic`)** | **12 parameter arrays** | **`600,588`** | **`100.0%`** |
+
 ---
 
 ## 2. Pure-JAX Recurrent PPO & Memory Hygiene (`src/training/ppo.py`)
