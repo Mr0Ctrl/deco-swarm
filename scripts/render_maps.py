@@ -113,12 +113,17 @@ def render_map_png(map_path: Path, out_path: Path, physics, agent_radius_m: floa
     return num_segs, max_segs, W, H
 
 
-def main() -> int:
+def parse_args(argv=None) -> argparse.Namespace:
+    """Parse CLI arguments for map preview rendering."""
     parser = argparse.ArgumentParser(description="Validate and render map YAML previews to PNG.")
     parser.add_argument("--maps-dir", type=Path, default=ROOT / "configs" / "maps", help="Root directory containing map YAMLs")
     parser.add_argument("--out-dir", type=Path, default=ROOT / "media" / "maps", help="Output directory for rendered PNGs")
     parser.add_argument("--width", type=int, default=960, help="Output image width in pixels")
-    args = parser.parse_args()
+    return parser.parse_args(argv)
+
+
+def main(argv=None) -> int:
+    args = parse_args(argv)
 
     pygame.init()
     cfg = load_all(ROOT / "configs")

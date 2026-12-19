@@ -47,9 +47,9 @@ Configs live in `configs/` (meters), maps in `configs/maps/`.
 ## Documentation
 
 - **[SIM_CONTRACT](documents/SIM_CONTRACT.md)** — The simulator interface: units, actions, observation (909), step output. Current version: v2.
-- **[Roadmap](documents/new/roadmap.md)** and phase plans ([Phase 0](documents/new/phase0.md), [Phase 1](documents/new/phase1.md), [Phase 2](documents/new/phase2.md)).
-- **[Integration decisions](documents/new/integration_decisions.md)** — How `main` and `mozkaya_new` were merged.
-- **[Original architecture docs](documents/previous/)** — Chapters 01–06 and the [system overview](documents/README.md), kept for background.
+- **[Game rules](documents/game_rules.md)** & **[Map curriculum](documents/map_curriculum.md)** — CTF rules, symmetry constraints, and curriculum stages.
+- **[Architecture & Roadmap](documents/architecture/06_development_roadmap.md)** — Chapters `01–06` covering configs, physics, RL/PPO, viewer, and roadmap.
+- **[Documentation index](documents/README.md)** — Full guide to all active docs and technical notes.
 
 ---
 
