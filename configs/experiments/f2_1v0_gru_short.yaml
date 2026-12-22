@@ -2,15 +2,16 @@
 environment:
   episode:
     team_size: 1
-    max_steps: 600
-    score_limit: 1
+    max_steps: 1200
+    score_limit: 4
     opponents: none
 
 train:
   ppo:
     total_timesteps: 20_000_000 # GRU ~10 min, MLP ~2 min (same samples for a fair comparison)
     num_minibatches: 8 # GRU minibatch = whole sequences; 4 needs >6 GB on an 8 GB GPU
+    num_steps: 128
   model:
     kind: gru
   log:
-    updates_per_chunk: 10 # 1.3M steps per chunk: the curriculum can check/advance often in a short run
+    updates_per_chunk: 20 # 1.3M steps per chunk: the curriculum can check/advance often in a short run

@@ -24,6 +24,9 @@ class EnvState(NamedTuple):
     map_id: jax.Array # () int  which of the env's arenas this match is played on
     map_probs: jax.Array # (M,)  map sampling probabilities for the next auto-reset (curriculum)
     flipped: jax.Array # () bool  whether the active arena is vertically reflected (y -> H - y)
+    gate_u: jax.Array # (G,) float32  gate position in [0, 1] (0=A, 1=B)
+    gate_target: jax.Array # (G,) float32  gate target endpoint (0.0 or 1.0)
+    gate_timer: jax.Array # (G,) float32  seconds left in dwell at target
 
 class Events(NamedTuple):
     """Per-agent game events. All (N,) bool, OR-ed over the ticks of one decision step."""
@@ -47,10 +50,12 @@ def carrying_mask(flag_state, flag_carrier, n):
     idx = jnp.arange(n)
     return jnp.any((flag_state[:, None] == CARRIED) & (flag_carrier[:, None] == idx[None, :]), axis=0)
 
-def initial_state(pos, heading_deg, flag_stand, map_id=0, map_probs=None, flipped=False):
+def initial_state(pos, heading_deg, flag_stand, map_id=0, map_probs=None, flipped=False,
+                  gate_u=None, gate_target=None, gate_timer=None):
     n = pos.shape[0]
     map_probs = jnp.ones(1, jnp.float32) if map_probs is None else map_probs
     pos = pos.astype(jnp.float32)
+    z0 = jnp.zeros(0, jnp.float32)
     return EnvState(
         pos=pos,
         heading_deg=heading_deg.astype(jnp.float32),
@@ -69,4 +74,7 @@ def initial_state(pos, heading_deg, flag_stand, map_id=0, map_probs=None, flippe
         map_id=jnp.asarray(map_id, jnp.int32),
         map_probs=jnp.asarray(map_probs, jnp.float32),
         flipped=jnp.asarray(flipped, bool),
+        gate_u=z0 if gate_u is None else jnp.asarray(gate_u, jnp.float32),
+        gate_target=z0 if gate_target is None else jnp.asarray(gate_target, jnp.float32),
+        gate_timer=z0 if gate_timer is None else jnp.asarray(gate_timer, jnp.float32),
     )

@@ -2,8 +2,8 @@
 environment:
   episode:
     team_size: 1
-    max_steps: 600
-    score_limit: 1
+    max_steps: 900
+    score_limit: 3 # yükselt
     opponents: none
 
 train:

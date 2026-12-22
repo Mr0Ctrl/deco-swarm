@@ -7,6 +7,7 @@ from src.configs import ConfigError
 from src.configs.arena import Arena, flip_arena_y, stack_arenas
 from src.configs.schema import Configs
 from src.sim.collision import collide
+from src.sim.gates import active_segments, init_gates, step_gates
 from src.sim.kinematics import decode_actions, integrate
 from src.sim.laser import respawn, tag
 from src.sim.raycast import RAY_FEATURES, cast_rays, flag_visibility, ray_features
@@ -29,6 +30,7 @@ class CTFEnv:
         arenas = [arenas] if isinstance(arenas, Arena) else list(arenas)
         self.num_maps = len(arenas)
         self.arenas = stack_arenas(arenas) # every leaf gets a leading (M,) axis
+        self.has_gates = bool(self.arenas.gate_mask.any())
         if map_probs is None:
             map_probs = jnp.ones(self.num_maps)
         map_probs = jnp.asarray(map_probs, jnp.float32)
@@ -84,14 +86,21 @@ class CTFEnv:
         if self.random_flip_y:
             a = jax.lax.cond(flipped, flip_arena_y, lambda x: x, a)
         pos, heading = [], []
-        for t, k in enumerate(jax.random.split(key, 2)):
+        key, k_spawn, k_gate = jax.random.split(key, 3)
+        for t, k in enumerate(jax.random.split(k_spawn, 2)):
             mask = a.spawn_mask[t]
             score = jnp.where(mask, jax.random.uniform(k, mask.shape), 2.0)   # invalid spawns sort last
             idx = jnp.argsort(score)[: self.team_size]
             pos.append(a.spawns[t, idx, :2])
             heading.append(a.spawns[t, idx, 2])
+        if self.has_gates:
+            gu, gt, gtm = init_gates(k_gate, a)
+        else:
+            G = a.gate_mask.shape[0]
+            gu = gt = gtm = jnp.zeros(G, jnp.float32)
         state = initial_state(jnp.concatenate(pos), jnp.concatenate(heading), a.flag_stand,
-                              map_id, probs, flipped=flipped)._replace(alive=self.in_play)
+                              map_id, probs, flipped=flipped,
+                              gate_u=gu, gate_target=gt, gate_timer=gtm)._replace(alive=self.in_play)
         return self.get_obs(state), state
     
     # step
@@ -104,15 +113,22 @@ class CTFEnv:
             state = respawn(state, self.home_poses[state.map_id], self.dt)
             state = state._replace(alive=state.alive & self.in_play)
 
+        if self.has_gates:
+            gu, gt, gtm = step_gates(state.gate_u, state.gate_target, state.gate_timer, a, self.dt)
+            state = state._replace(gate_u=gu, gate_target=gt, gate_timer=gtm)
+            segs, seg_mask = active_segments(a, gu)
+        else:
+            segs, seg_mask = a.segments, a.segment_mask
+
         pos, heading = integrate(state.pos, state.heading_deg, actions, state.alive, body, self.dt)
-        pos, wall_hit = collide(pos, state.alive, body.radius_m, a.segments, a.segment_mask, self.cfg.simulation.physics.collision_iterations)
+        pos, wall_hit = collide(pos, state.alive, body.radius_m, segs, seg_mask, self.cfg.simulation.physics.collision_iterations)
         state = state._replace(pos=pos, heading_deg=heading)
 
         new_ev = no_events(self.num_agents)._replace(collided=wall_hit)
         if tagger.enabled:
             fire = decode_actions(actions)[3]
             state, (tagged_enemy, tagged_carrier, got_tagged) = tag(
-                state, fire, self.team, a.segments, a.segment_mask, body.radius_m, tagger, rules)
+                state, fire, self.team, segs, seg_mask, body.radius_m, tagger, rules)
             new_ev = new_ev._replace(tagged_enemy=tagged_enemy, tagged_carrier=tagged_carrier, got_tagged=got_tagged)
 
         state, rule_ev = apply_rules(state, a, body.radius_m, rules, self.dt)
@@ -177,11 +193,15 @@ class CTFEnv:
         f32 = jnp.float32
         radius = cfg.agent.body.radius_m
         arena = self.arena_of(state)
+        ray_arena = arena
+        if self.has_gates:
+            segs, seg_mask = active_segments(arena, state.gate_u)
+            ray_arena = arena._replace(segments=segs, segment_mask=seg_mask)
 
         # 1) rays: 3 groups (solid / flag / base), RAY_FEATURES values per ray
         seen = flag_visibility(state.flag_state, state.flag_carrier, n)
         hits = cast_rays(state.pos, state.heading_deg, state.alive, team, state.flag_pos, seen,
-                         arena, radius, p)
+                         ray_arena, radius, p)
         rays = ray_features(hits, p.max_range_m).reshape(n, -1)
 
         # 2) self state (main's 9 values, B10)

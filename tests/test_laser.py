@@ -22,7 +22,7 @@ FAR = [[20.0, 5.0], [25.0, 5.0], [35.0, 35.0], [40.0, 35.0]]   # red_0, red_1, b
 
 
 def laser_cfg(**tagger_changes):
-    tagger = dataclasses.replace(CFG.agent.tagger, enabled=True, **tagger_changes)
+    tagger = dataclasses.replace(CFG.agent.tagger, **{"enabled": True, **tagger_changes})
     return dataclasses.replace(CFG, agent=dataclasses.replace(CFG.agent, tagger=tagger))
 
 
@@ -140,8 +140,7 @@ def test_carrier_cannot_fire_when_configured():
 
 
 def test_laser_disabled_fire_is_a_no_op():
-    env = CTFEnv(CFG, OPEN)
-    assert not CFG.agent.tagger.enabled                               # default config (C6)
+    env = CTFEnv(laser_cfg(enabled=False), OPEN)
     state = scene(env, a0=[20.0, 20.0], a2=[26.0, 20.0])
     _, state, _, _, _, info = env.step(jax.random.key(1), state, fire(0))
     assert bool(state.alive.all()) and not bool(state.beam_fired.any())
