@@ -66,14 +66,28 @@ class PygameRenderer:
             pygame.draw.circle(self.screen, TEAM_SOLID[t], fc, fr, 2 if is_home else 3)
             pygame.draw.circle(self.screen, (255, 255, 255), fc, max(2, fr // 3))
 
-    def _draw_walls(self, camera: Camera, arena) -> None:
-        """Layer 2: active arena walls and obstacle segments."""
+    def _draw_walls(self, camera: Camera, arena, state) -> None:
+        """Layer 2: active arena walls and live sliding gates."""
         for seg, active in zip(arena.segments, arena.segment_mask):
             if not active:
                 continue
             p1 = camera.world_to_screen(float(seg[0]), float(seg[1]))
             p2 = camera.world_to_screen(float(seg[2]), float(seg[3]))
             pygame.draw.line(self.screen, WALL_COLOR, p1, p2, 2)
+        if state.gate_u.shape[0] == arena.gate_mask.shape[0]:
+            for ga, gb, u, active in zip(arena.gate_a, arena.gate_b, state.gate_u, arena.gate_mask):
+                if not active:
+                    continue
+                a1 = camera.world_to_screen(float(ga[0]), float(ga[1]))
+                a2 = camera.world_to_screen(float(ga[2]), float(ga[3]))
+                b1 = camera.world_to_screen(float(gb[0]), float(gb[1]))
+                b2 = camera.world_to_screen(float(gb[2]), float(gb[3]))
+                pygame.draw.line(self.screen, (90, 95, 110), a1, b1, 1)
+                pygame.draw.line(self.screen, (90, 95, 110), a2, b2, 1)
+                uf = float(u)
+                g1 = camera.world_to_screen(float(ga[0] + uf * (gb[0] - ga[0])), float(ga[1] + uf * (gb[1] - ga[1])))
+                g2 = camera.world_to_screen(float(ga[2] + uf * (gb[2] - ga[2])), float(ga[3] + uf * (gb[3] - ga[3])))
+                pygame.draw.line(self.screen, (255, 190, 70), g1, g2, 3)
 
     def _draw_rays(self, camera: Camera, env, state, rays: np.ndarray, agent_idx: int) -> None:
         """Layer 3: toggleable solid-layer rays of the watched agent, exactly as it observes them."""
@@ -150,7 +164,7 @@ class PygameRenderer:
         self.overlay.fill((0, 0, 0, 0))
 
         self._draw_zones_and_flags(camera, arena, state)
-        self._draw_walls(camera, arena)
+        self._draw_walls(camera, arena, state)
         if show_rays and rays is not None:
             self._draw_rays(camera, env, state, rays, watched_idx)
         self._draw_agents_and_beams(camera, env, state, watched_idx)

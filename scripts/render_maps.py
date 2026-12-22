@@ -77,6 +77,21 @@ def render_map_png(map_path: Path, out_path: Path, physics, agent_radius_m: floa
         p2 = _world_to_px(float(x_b), float(y_b), W, H, pad, pad, header_h, scale)
         pygame.draw.line(surf, WALL_COLOR, p1, p2, 3)
 
+    # Moving gates (endpoint A in amber, endpoint B in cyan, thin slide tracks)
+    g_mask = np.asarray(arena.gate_mask)
+    if g_mask.any():
+        g_a = np.asarray(arena.gate_a)[g_mask]
+        g_b = np.asarray(arena.gate_b)[g_mask]
+        for ga, gb in zip(g_a, g_b):
+            a1 = _world_to_px(float(ga[0]), float(ga[1]), W, H, pad, pad, header_h, scale)
+            a2 = _world_to_px(float(ga[2]), float(ga[3]), W, H, pad, pad, header_h, scale)
+            b1 = _world_to_px(float(gb[0]), float(gb[1]), W, H, pad, pad, header_h, scale)
+            b2 = _world_to_px(float(gb[2]), float(gb[3]), W, H, pad, pad, header_h, scale)
+            pygame.draw.line(surf, (100, 110, 130), a1, b1, 1)
+            pygame.draw.line(surf, (100, 110, 130), a2, b2, 1)
+            pygame.draw.line(surf, (70, 210, 230), b1, b2, 2)
+            pygame.draw.line(surf, (255, 190, 70), a1, a2, 3)
+
     # Flags
     flags = np.asarray(arena.flag_stand)
     flag_r = max(5, int(round(float(arena.flag_radius) * scale)))
