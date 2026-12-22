@@ -170,7 +170,7 @@ def segment_count(data: dict) -> int:
 
 
 class MapEditor:
-    TOOLS = ("segment", "box", "spawn", "base", "flag", "erase")
+    TOOLS = ("segment", "box", "spawn", "base", "flag", "erase", "gate")
     MIRROR_MODES = ("rotate_180", "mirror_x", "4-way")
 
     def __init__(self, map_path: Path, data: dict, physics, agent_radius: float):
@@ -185,7 +185,10 @@ class MapEditor:
         self.snap_step = 0.5
         self.snap_enabled = True
         self.drag_start = None
-        self.status_msg = "Ready. [M] mirror mode, [Y] flip-Y, [Shift+S] save copy."
+        self.gate_a_pending = None
+        self.gate_speed = min(2.0, float(physics.max_wall_speed_mps))
+        self.gate_dwell = 3.0
+        self.status_msg = "Ready. [7] gate, [M] mirror, [Y] flip-Y, [Shift+S] save copy."
         self.status_ok = True
 
         self.win_w = 1120
@@ -234,6 +237,7 @@ class MapEditor:
         if self.undo_stack:
             self.data = self.undo_stack.pop()
             self.drag_start = None
+            self.gate_a_pending = None
             self.status_msg = "Undid last change."
             self.status_ok = True
 
@@ -298,6 +302,11 @@ class MapEditor:
         H = self.H
         self.data["walls"]["segments"] = [_mirror_y_seg(s, H) for s in self.data["walls"]["segments"]]
         self.data["walls"]["boxes"] = [_mirror_y_box(b, H) for b in self.data["walls"]["boxes"]]
+        if self.data["walls"].get("moving_gates"):
+            self.data["walls"]["moving_gates"] = [
+                {**g, "a": _mirror_y_seg(g["a"], H), "b": _mirror_y_seg(g["b"], H)}
+                for g in self.data["walls"]["moving_gates"]
+            ]
         for team in ("red", "blue"):
             bx, by, br = self.data["bases"][team]
             self.data["bases"][team] = [_r(bx), _r(H - by), br]
@@ -305,6 +314,36 @@ class MapEditor:
             self.data["flags"][team] = [_r(fx), _r(H - fy)]
             self.data["spawns"][team] = [[_r(sx), _r(H - sy), round((-hd) % 360.0, 1)] for sx, sy, hd in self.data["spawns"][team]]
         self.status_msg = "Flipped entire map vertically (y -> H - y)."
+        self.status_ok = True
+
+    def _sym_gates(self, seg_a, seg_b):
+        pairs = [(seg_a, seg_b)]
+        if self.mirror_mode in ("rotate_180", "4-way"):
+            pairs.append((_rot_seg(seg_a, self.W, self.H), _rot_seg(seg_b, self.W, self.H)))
+        if self.mirror_mode in ("mirror_x", "4-way"):
+            pairs.append((_mirror_x_seg(seg_a, self.W), _mirror_x_seg(seg_b, self.W)))
+        if self.mirror_mode == "4-way":
+            pairs.append((_mirror_y_seg(seg_a, self.H), _mirror_y_seg(seg_b, self.H)))
+        out = []
+        for a, b in pairs:
+            if not any(_same_seg(a, ea) and _same_seg(b, eb) for ea, eb in out):
+                out.append((a, b))
+        return out
+
+    def add_gate(self, seg_a, seg_b):
+        gates = self.data["walls"].get("moving_gates") or []
+        twins = self._sym_gates(seg_a, seg_b)
+        if len(gates) + len(twins) > self.physics.max_moving_walls:
+            self.status_msg = f"Exceeds max_moving_walls={self.physics.max_moving_walls}."
+            self.status_ok = False
+            return
+        self.push_undo()
+        new_entries = [
+            {"a": a, "b": b, "speed_mps": round(self.gate_speed, 2), "dwell_s": round(self.gate_dwell, 2)}
+            for a, b in twins
+        ]
+        self.data["walls"]["moving_gates"] = [*gates, *new_entries]
+        self.status_msg = f"Added {len(new_entries)} gate(s) ({self.gate_speed:.1f} m/s, dwell {self.gate_dwell:.1f} s)."
         self.status_ok = True
 
     def add_segment(self, p1, p2):
@@ -374,7 +413,23 @@ class MapEditor:
                     self.status_msg = "Removed spawn pair."
                     self.status_ok = True
                     return
-        # 2. Segments
+        # 2. Moving gates
+        gates = self.data["walls"].get("moving_gates") or []
+        for g in gates:
+            ga, gb = g["a"], g["b"]
+            if (_dist_pt_seg(px, py, ga[0][0], ga[0][1], ga[1][0], ga[1][1]) < 1.0
+                    or _dist_pt_seg(px, py, gb[0][0], gb[0][1], gb[1][0], gb[1][1]) < 1.0):
+                self.push_undo()
+                twins = self._sym_gates(ga, gb)
+                kept = [x for x in gates if not any(_same_seg(x["a"], ta) and _same_seg(x["b"], tb) for ta, tb in twins)]
+                if kept:
+                    self.data["walls"]["moving_gates"] = kept
+                else:
+                    self.data["walls"].pop("moving_gates", None)
+                self.status_msg = "Removed gate (+ symmetric twins)."
+                self.status_ok = True
+                return
+        # 3. Segments
         segs = self.data["walls"]["segments"]
         for i, seg in enumerate(segs):
             if _dist_pt_seg(px, py, seg[0][0], seg[0][1], seg[1][0], seg[1][1]) < 1.0:
@@ -454,6 +509,14 @@ class MapEditor:
             pygame.draw.rect(surf, WALL_COLOR, (p_tl[0], p_tl[1], p_br[0] - p_tl[0], p_br[1] - p_tl[1]), 3)
         for a, b in self.data["walls"]["segments"]:
             pygame.draw.line(surf, WALL_COLOR, self.world_to_px(*a), self.world_to_px(*b), 3)
+        for g in self.data["walls"].get("moving_gates") or []:
+            ga, gb = g["a"], g["b"]
+            a1, a2 = self.world_to_px(*ga[0]), self.world_to_px(*ga[1])
+            b1, b2 = self.world_to_px(*gb[0]), self.world_to_px(*gb[1])
+            pygame.draw.line(surf, (100, 110, 130), a1, b1, 1)
+            pygame.draw.line(surf, (100, 110, 130), a2, b2, 1)
+            pygame.draw.line(surf, (70, 210, 230), b1, b2, 2)
+            pygame.draw.line(surf, (255, 190, 70), a1, a2, 3)
 
         # Flags
         fr = max(5, int(round(float(self.data["flags"]["radius_m"]) * scale)))
@@ -476,10 +539,17 @@ class MapEditor:
         mx, my = pygame.mouse.get_pos()
         wpt = self.px_to_world(mx, my)
         tool = self.TOOLS[self.tool_idx]
+        if self.gate_a_pending is not None:
+            for idx, (s1, s2) in enumerate(self._sym_segs(self.gate_a_pending)):
+                pygame.draw.line(surf, (255, 190, 70), self.world_to_px(*s1), self.world_to_px(*s2), 3 if idx == 0 else 1)
         if self.drag_start is not None:
             if tool == "segment":
                 for idx, (s1, s2) in enumerate(self._sym_segs([self.drag_start, wpt])):
                     pygame.draw.line(surf, PREVIEW_COLOR, self.world_to_px(*s1), self.world_to_px(*s2), 2 if idx == 0 else 1)
+            elif tool == "gate":
+                col = (70, 210, 230) if self.gate_a_pending is not None else (255, 190, 70)
+                for idx, (s1, s2) in enumerate(self._sym_segs([self.drag_start, wpt])):
+                    pygame.draw.line(surf, col, self.world_to_px(*s1), self.world_to_px(*s2), 2 if idx == 0 else 1)
             elif tool == "box":
                 bx, by = min(self.drag_start[0], wpt[0]), min(self.drag_start[1], wpt[1])
                 bw, bh = abs(wpt[0] - self.drag_start[0]), abs(wpt[1] - self.drag_start[1])
@@ -492,8 +562,12 @@ class MapEditor:
 
         # HUD
         segs = segment_count(self.data)
-        seg_col = WARN_COLOR if segs > self.physics.max_segments else TEXT_COLOR
-        top_txt = f"Tool [1-6]: {tool.upper()}  |  Mirror(M): {self.mirror_mode}  |  Snap(G): {self.snap_step if self.snap_enabled else 'OFF'}m  |  ({wpt[0]:.1f},{wpt[1]:.1f})  |  Segs: {segs}/{self.physics.max_segments}"
+        gates_n = len(self.data["walls"].get("moving_gates") or [])
+        seg_col = WARN_COLOR if segs > self.physics.max_segments or gates_n > self.physics.max_moving_walls else TEXT_COLOR
+        top_txt = (f"Tool [1-7]: {tool.upper()}  |  Mirror(M): {self.mirror_mode}  |  "
+                   f"({wpt[0]:.1f},{wpt[1]:.1f})  |  Segs: {segs}/{self.physics.max_segments}  "
+                   f"Gates: {gates_n}/{self.physics.max_moving_walls}  "
+                   f"Spd([/]):{self.gate_speed:.1f} Dw(-/=):{self.gate_dwell:.1f}")
         surf.blit(font.render(top_txt, True, seg_col), (14, 13))
         bot_txt = f"[Z] Undo  [Y] FlipY  [S] Save  [Shift+S] Copy  [Esc] Quit   |   {self.status_msg}"
         surf.blit(font.render(bot_txt, True, OK_COLOR if self.status_ok else WARN_COLOR), (14, self.win_h - 25))
@@ -515,9 +589,18 @@ class MapEditor:
                 elif ev.type == pygame.KEYDOWN:
                     if ev.key == pygame.K_ESCAPE:
                         running = False
-                    elif ev.key in (pygame.K_1, pygame.K_2, pygame.K_3, pygame.K_4, pygame.K_5, pygame.K_6):
+                    elif ev.key in (pygame.K_1, pygame.K_2, pygame.K_3, pygame.K_4, pygame.K_5, pygame.K_6, pygame.K_7):
                         self.tool_idx = ev.key - pygame.K_1
                         self.drag_start = None
+                        self.gate_a_pending = None
+                    elif ev.key == pygame.K_LEFTBRACKET:
+                        self.gate_speed = max(0.5, round(self.gate_speed - 0.5, 2))
+                    elif ev.key == pygame.K_RIGHTBRACKET:
+                        self.gate_speed = min(float(self.physics.max_wall_speed_mps), round(self.gate_speed + 0.5, 2))
+                    elif ev.key == pygame.K_MINUS:
+                        self.gate_dwell = max(0.0, round(self.gate_dwell - 0.5, 2))
+                    elif ev.key == pygame.K_EQUALS:
+                        self.gate_dwell = min(20.0, round(self.gate_dwell + 0.5, 2))
                     elif ev.key == pygame.K_g:
                         self.snap_enabled = not self.snap_enabled
                     elif ev.key == pygame.K_m:
@@ -534,7 +617,7 @@ class MapEditor:
                 elif ev.type == pygame.MOUSEBUTTONDOWN and ev.button == 1:
                     wpt = self.px_to_world(*ev.pos)
                     tool = self.TOOLS[self.tool_idx]
-                    if tool in ("segment", "box", "spawn"):
+                    if tool in ("segment", "box", "spawn", "gate"):
                         self.drag_start = wpt
                     elif tool == "base":
                         self.set_base(wpt)
@@ -547,6 +630,16 @@ class MapEditor:
                     tool = self.TOOLS[self.tool_idx]
                     if tool == "segment":
                         self.add_segment(self.drag_start, wpt)
+                    elif tool == "gate":
+                        if not _same_pt(self.drag_start, wpt):
+                            seg = [list(self.drag_start), list(wpt)]
+                            if self.gate_a_pending is None:
+                                self.gate_a_pending = seg
+                                self.status_msg = "Gate state A set. Drag state B (right-click cancels)."
+                                self.status_ok = True
+                            else:
+                                self.add_gate(self.gate_a_pending, seg)
+                                self.gate_a_pending = None
                     elif tool == "box":
                         self.add_box(self.drag_start, wpt)
                     elif tool == "spawn":
@@ -554,6 +647,7 @@ class MapEditor:
                     self.drag_start = None
                 elif ev.type == pygame.MOUSEBUTTONDOWN and ev.button == 3:
                     self.drag_start = None
+                    self.gate_a_pending = None
 
             self.draw(screen, font)
             pygame.display.flip()
