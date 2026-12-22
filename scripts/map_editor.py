@@ -149,6 +149,17 @@ def save_map_yaml(path: Path, data: dict) -> None:
             lines.append(f"    - {_fmt_list(box)}")
     else:
         lines.append("  boxes: []")
+    moving_gates = data["walls"].get("moving_gates") or []
+    if moving_gates:
+        lines.append("  moving_gates:")
+        for g in moving_gates:
+            ga, gb = g["a"], g["b"]
+            sp = float(g["speed_mps"])
+            dw = float(g["dwell_s"])
+            lines.append(f"    - a: [{_fmt_list(ga[0])}, {_fmt_list(ga[1])}]")
+            lines.append(f"      b: [{_fmt_list(gb[0])}, {_fmt_list(gb[1])}]")
+            lines.append(f"      speed_mps: {sp:.2f}".rstrip("0").rstrip(".") if "." in f"{sp:.2f}" else f"      speed_mps: {sp:.2f}")
+            lines.append(f"      dwell_s: {dw:.2f}".rstrip("0").rstrip(".") if "." in f"{dw:.2f}" else f"      dwell_s: {dw:.2f}")
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
@@ -329,6 +340,44 @@ class MapEditor:
             if not any(_same_seg(a, ea) and _same_seg(b, eb) for ea, eb in out):
                 out.append((a, b))
         return out
+
+    def _find_gate_near(self, pt):
+        """Return index of a moving gate near ``pt``, or None."""
+        px, py = pt
+        gates = self.data["walls"].get("moving_gates") or []
+        for i, g in enumerate(gates):
+            ga, gb = g["a"], g["b"]
+            if (_dist_pt_seg(px, py, ga[0][0], ga[0][1], ga[1][0], ga[1][1]) < 1.2
+                    or _dist_pt_seg(px, py, gb[0][0], gb[0][1], gb[1][0], gb[1][1]) < 1.2):
+                return i
+        return None
+
+    def adjust_gate_param(self, field: str, delta: float, pt):
+        """Adjust speed_mps or dwell_s for hovered gate (+ twins), else for new gates."""
+        lo, hi = (0.5, float(self.physics.max_wall_speed_mps)) if field == "speed_mps" else (0.0, 20.0)
+        idx = self._find_gate_near(pt)
+        if idx is None:
+            if field == "speed_mps":
+                self.gate_speed = max(lo, min(hi, round(self.gate_speed + delta, 2)))
+                self.status_msg = f"Default gate speed: {self.gate_speed:.1f} m/s (hover a gate to edit it)."
+            else:
+                self.gate_dwell = max(lo, min(hi, round(self.gate_dwell + delta, 2)))
+                self.status_msg = f"Default gate dwell: {self.gate_dwell:.1f} s (hover a gate to edit it)."
+            self.status_ok = True
+            return
+        gates = self.data["walls"]["moving_gates"]
+        target = gates[idx]
+        new_val = max(lo, min(hi, round(float(target[field]) + delta, 2)))
+        twins = self._sym_gates(target["a"], target["b"])
+        self.push_undo()
+        updated = 0
+        for g in gates:
+            if any(_same_seg(g["a"], ta) and _same_seg(g["b"], tb) for ta, tb in twins):
+                g[field] = new_val
+                updated += 1
+        unit = "m/s" if field == "speed_mps" else "s"
+        self.status_msg = f"Updated {updated} gate(s): {field} = {new_val:.1f} {unit}."
+        self.status_ok = True
 
     def add_gate(self, seg_a, seg_b):
         gates = self.data["walls"].get("moving_gates") or []
@@ -517,6 +566,10 @@ class MapEditor:
             pygame.draw.line(surf, (100, 110, 130), a2, b2, 1)
             pygame.draw.line(surf, (70, 210, 230), b1, b2, 2)
             pygame.draw.line(surf, (255, 190, 70), a1, a2, 3)
+            mx_g = (a1[0] + a2[0]) // 2
+            my_g = (a1[1] + a2[1]) // 2
+            lbl = font.render(f"{float(g['speed_mps']):.1f}/{float(g['dwell_s']):.1f}", True, (255, 220, 130))
+            surf.blit(lbl, (mx_g + 6, my_g - 8))
 
         # Flags
         fr = max(5, int(round(float(self.data["flags"]["radius_m"]) * scale)))
@@ -567,7 +620,7 @@ class MapEditor:
         top_txt = (f"Tool [1-7]: {tool.upper()}  |  Mirror(M): {self.mirror_mode}  |  "
                    f"({wpt[0]:.1f},{wpt[1]:.1f})  |  Segs: {segs}/{self.physics.max_segments}  "
                    f"Gates: {gates_n}/{self.physics.max_moving_walls}  "
-                   f"Spd([/]):{self.gate_speed:.1f} Dw(-/=):{self.gate_dwell:.1f}")
+                   f"Spd(Q/E):{self.gate_speed:.1f} Dw(A/D):{self.gate_dwell:.1f}")
         surf.blit(font.render(top_txt, True, seg_col), (14, 13))
         bot_txt = f"[Z] Undo  [Y] FlipY  [S] Save  [Shift+S] Copy  [Esc] Quit   |   {self.status_msg}"
         surf.blit(font.render(bot_txt, True, OK_COLOR if self.status_ok else WARN_COLOR), (14, self.win_h - 25))
@@ -593,14 +646,14 @@ class MapEditor:
                         self.tool_idx = ev.key - pygame.K_1
                         self.drag_start = None
                         self.gate_a_pending = None
-                    elif ev.key == pygame.K_LEFTBRACKET:
-                        self.gate_speed = max(0.5, round(self.gate_speed - 0.5, 2))
-                    elif ev.key == pygame.K_RIGHTBRACKET:
-                        self.gate_speed = min(float(self.physics.max_wall_speed_mps), round(self.gate_speed + 0.5, 2))
-                    elif ev.key == pygame.K_MINUS:
-                        self.gate_dwell = max(0.0, round(self.gate_dwell - 0.5, 2))
-                    elif ev.key == pygame.K_EQUALS:
-                        self.gate_dwell = min(20.0, round(self.gate_dwell + 0.5, 2))
+                    elif ev.key in (pygame.K_q, pygame.K_LEFTBRACKET):
+                        self.adjust_gate_param("speed_mps", -0.5, self.px_to_world(*pygame.mouse.get_pos()))
+                    elif ev.key in (pygame.K_e, pygame.K_RIGHTBRACKET):
+                        self.adjust_gate_param("speed_mps", 0.5, self.px_to_world(*pygame.mouse.get_pos()))
+                    elif ev.key in (pygame.K_a, pygame.K_MINUS):
+                        self.adjust_gate_param("dwell_s", -0.5, self.px_to_world(*pygame.mouse.get_pos()))
+                    elif ev.key in (pygame.K_d, pygame.K_EQUALS):
+                        self.adjust_gate_param("dwell_s", 0.5, self.px_to_world(*pygame.mouse.get_pos()))
                     elif ev.key == pygame.K_g:
                         self.snap_enabled = not self.snap_enabled
                     elif ev.key == pygame.K_m:
