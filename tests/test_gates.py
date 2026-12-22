@@ -77,16 +77,22 @@ def test_symmetric_init_and_periodic_cycle(cfg):
     assert float(u[0]) in (0.0, 1.0)
     assert float(target[0]) == float(u[0])
 
-    # Advance past dwell_s (3.0 s) at dt = 0.5 s -> should start sliding toward opposite end
+    # Derive step counts from the map's own dwell, speed, and travel distance
+    import math
     start = float(u[0])
     dt = 0.5
-    for _ in range(7):
+    d1 = float(jnp.linalg.norm(arena.gate_b[0, :2] - arena.gate_a[0, :2]))
+    d2 = float(jnp.linalg.norm(arena.gate_b[0, 2:] - arena.gate_a[0, 2:]))
+    travel = max(d1, d2)
+    dwell_steps = math.ceil(float(arena.gate_dwell[0]) / dt) + 1
+    slide_steps = math.ceil((travel / float(arena.gate_speed[0])) / dt)
+
+    for _ in range(dwell_steps):
         u, target, timer = step_gates(u, target, timer, arena, dt)
     assert float(target[0]) == 1.0 - start
     assert float(u[0]) != start
 
-    # Advance through remaining travel (4m / 2m/s = 2s) -> reaches opposite endpoint cleanly
-    for _ in range(6):
+    for _ in range(slide_steps):
         u, target, timer = step_gates(u, target, timer, arena, dt)
     assert float(u[0]) == pytest.approx(1.0 - start, abs=1e-5)
     assert float(u[1]) == pytest.approx(1.0 - start, abs=1e-5)
