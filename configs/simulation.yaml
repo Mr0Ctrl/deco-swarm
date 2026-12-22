@@ -2,4 +2,6 @@ physics:
   tick_hz: 60.0
   collision_iterations: 2
   max_segments: 64
+  max_moving_walls: 8
+  max_wall_speed_mps: 3.0
   max_team_size: 5

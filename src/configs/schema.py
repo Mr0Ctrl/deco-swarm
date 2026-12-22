@@ -66,6 +66,8 @@ class PhysicsConfig:
     collision_iterations: int
     max_segments: int
     max_team_size: int
+    max_moving_walls: int = 8
+    max_wall_speed_mps: float = 3.0
 
 @dataclass(frozen=True)
 class SimulationConfig:
