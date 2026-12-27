@@ -14,7 +14,7 @@ ppo:
   max_grad_norm: 0.5 # global gradient norm clip
 
 model:
-  kind: mlp # mlp | cnn_gru
+  kind: mlp # mlp | gru | lstm
   hidden: 256 # hidden layer width
 
 log:

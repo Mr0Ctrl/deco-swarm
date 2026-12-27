@@ -1,6 +1,6 @@
 # Where we left off
 
-_Last updated: 2026-12-11_
+_Last updated: 2026-12-27_
 
 ## Status
 - **Phase 0.1** (Python + JAX env) done: uv, Python 3.12, JAX sees the GPU (`CudaDevice`), matmul benchmark in `scratch/`.
@@ -237,6 +237,16 @@ _Last updated: 2026-12-11_
     - **First clear GRU > MLP result** (corridor / labyrinth maps that need memory).
     - s305 is 0 for all models: its doors are 2.0 m (map rule ≥2.5 m). The friend should widen them, or narrow-door maps should be added to training.
   - Next: add the short-run results to the experiment log; commit (merge + 5-stage curriculum + max_chunks_per_stage + short exps); tell the friend about s305; then a longer GRU run or Phase 3.
+
+- **2026-12-21/27: main moved on** (PR #7 fix-and-tune, PR #8 moving walls / stage5_dynamic). The branch is at `3bca464`.
+  - **Intentional team decisions (don't flag):** agent.yaml FOV 120°, range 10 m, laser on (`range_m` 8); random map flip in train.py; `--init-from`; `play.py --live-agent`.
+  - nav_1v0 was fixed by the friend (`max_chunks_per_stage: 10`).
+  - Old runs no longer load on main: the new physics keys (`max_moving_walls`, ...) are missing from their configs. All models must be retrained.
+- **LSTM started (2026-12-27).** Plan: the LSTM carry is `[c, h]` in one (B, 2H) array, so ppo, checkpoint, play and the evaluator stay unchanged.
+  - Changes: `ScannedRNN.cell` / `RecurrentActorCritic.cell` (`OptimizedLSTMCell`); `is_recurrent(kind)` in `src/models` used by ppo.py and policy.py; train.py `--init-from` compares `kind`; `configs/experiments/f2_1v0_lstm_short.yaml`; tests parametrized gru/lstm.
+  - Prototype verified in the scratchpad: 55 passed; LSTM short runs at ~34k SPS with no OOM (GRU ~40k).
+  - Done: the user typed step 1 and part of step 2. Claude completed the rest at the user's request: fixed the `initialize_carry` width bug, removed the leftover GRU branch, and added the wiring, config and tests. Related tests: 55 passed. Not committed.
+  - Next: the user trains the three short runs. Then train MLP/GRU/LSTM short under the current config and compare on the hard maps (s301–s305, s401–s405, s501).
 
 - The user does everything (code, files, git). Claude explains, reviews and answers, and acts only on explicit requests. This file is the one exception.
 - Go phase by phase. One commit per sub-phase, made by the user.

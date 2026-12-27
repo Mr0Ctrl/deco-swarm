@@ -12,7 +12,7 @@ import optax
 from flax.training.train_state import TrainState
 
 from src.envs.wrappers import LogWrapper
-from src.models import MultiCategorical, make_model
+from src.models import MultiCategorical, is_recurrent, make_model
 from src.training.gae import compute_gae
 
 
@@ -105,7 +105,7 @@ def make_train(train_cfg, env) -> Trainer:
     num_updates = max(1, -(-(ppo.total_timesteps // (E * T)) // per_chunk)) * per_chunk
 
     net = make_model(train_cfg.model, action_dims, num_rays=getattr(env, "num_rays", 0))
-    recurrent = train_cfg.model.kind == "gru"
+    recurrent = is_recurrent(train_cfg.model.kind)
     if recurrent and B % ppo.num_minibatches:
         raise ValueError(f"GRU minibatches split the B = {B} sequences: not divisible by {ppo.num_minibatches}")
     in_play = jnp.asarray(getattr(env, "in_play", jnp.ones(N, bool)), bool)   # (N,) passive agents -> False

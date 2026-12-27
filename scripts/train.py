@@ -84,7 +84,7 @@ def setup_run(args: argparse.Namespace):
         update = meta["update"]
     elif args.init_from:
         src = load_policy(args.init_from, env.obs_size)
-        if src.recurrent != (cfg.train.model.kind == "gru") or src.cfg.train.model.hidden != cfg.train.model.hidden:
+        if src.cfg.train.model.kind != cfg.train.model.kind or src.cfg.train.model.hidden != cfg.train.model.hidden:
             raise SystemExit(f"--init-from model mismatch: source is {src.cfg.train.model}, current is {cfg.train.model}")
         runner = runner._replace(train_state=runner.train_state.replace(params=src.params))
         print(f"fine-tuning from {args.init_from} (update {src.meta['update']}, {src.meta['env_steps']:,} steps)")

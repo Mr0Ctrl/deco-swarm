@@ -18,18 +18,25 @@ class ScannedRNN(nn.Module):
     resets[t] = True means a new episode starts at step t.
     """
     hidden: int = 256
+    cell: str = "gru" # gru | lstm (LSTM carry = [c, h] concatenated: (B, 2H))
 
     @functools.partial(nn.scan, variable_broadcast="params", in_axes=0, out_axes=0, split_rngs={"params": False})
     @nn.compact
     def __call__(self, carry, x):
         inputs, resets = x
         carry = jnp.where(resets[:, None], jnp.zeros_like(carry), carry)
-        carry, y = nn.GRUCell(features=self.hidden)(carry, inputs)
+        if self.cell == "lstm":
+            c, h = jnp.split(carry, 2, axis=-1)
+            (c, h), y = nn.OptimizedLSTMCell(features=self.hidden)((c, h), inputs)
+            carry = jnp.concatenate([c, h], axis=-1)
+        else:
+            carry, y = nn.GRUCell(features=self.hidden)(carry, inputs)
         return carry, y
-    
+
     @staticmethod
-    def initialize_carry(batch_size, hidden):
-        return jnp.zeros((batch_size, hidden), jnp.float32)
+    def initialize_carry(batch_size, hidden, cell="gru"):
+        width = 2 * hidden if cell == "lstm" else hidden
+        return jnp.zeros((batch_size, width), jnp.float32)
     
 def split_obs(obs, num_rays, ray_features = RAY_FEATURES):
     n = num_rays * ray_features
@@ -62,12 +69,13 @@ class RecurrentActorCritic(nn.Module):
     action_dims: Sequence[int] = ACTION_DIMS
     hidden: int = 256
     num_rays: int = 90
+    cell: str = "gru"
 
     @nn.compact
     def __call__(self, carry, x):
         obs, resets = x
         emb = Encoder(self.num_rays, self.hidden)(obs)
-        carry, h = ScannedRNN(self.hidden)(carry, (emb, resets))
+        carry, h = ScannedRNN(self.hidden, self.cell)(carry, (emb, resets))
 
         a = nn.relu(_dense(h, self.hidden, np.sqrt(2)))
         logits = _dense(a, sum(self.action_dims), 0.01)
@@ -76,4 +84,4 @@ class RecurrentActorCritic(nn.Module):
         return carry, logits, value
     
     def initial_carry(self, batch_size):
-        return ScannedRNN.initialize_carry(batch_size, self.hidden)
+        return ScannedRNN.initialize_carry(batch_size, self.hidden, self.cell)

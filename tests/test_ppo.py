@@ -4,6 +4,7 @@ from pathlib import Path
 import jax
 import jax.numpy as jnp
 import numpy as np
+import pytest
 
 from src.configs import compile_arena, load_all
 from src.envs import CTFEnv
@@ -141,9 +142,9 @@ def test_ctf_1v0_smoke():
 
 
 # ---- 2.7.3 / 2.7.4 recurrent PPO (GRU) ----
-def gru_cfg(**kw):
+def gru_cfg(kind="gru", **kw):
     cfg = small_train_cfg(**kw)
-    return dataclasses.replace(cfg, model=dataclasses.replace(cfg.model, kind="gru"))
+    return dataclasses.replace(cfg, model=dataclasses.replace(cfg.model, kind=kind))
 
 
 def test_gru_rollout_carries_memory_and_reset_flags():
@@ -157,9 +158,10 @@ def test_gru_rollout_carries_memory_and_reset_flags():
     np.testing.assert_array_equal(runner.last_done, traj.done[-1])
 
 
-def test_gru_loss_at_rollout_params_has_ratio_one():
+@pytest.mark.parametrize("kind", ["gru", "lstm"])
+def test_gru_loss_at_rollout_params_has_ratio_one(kind):
     """Re-running whole sequences from init_hstate reproduces the step-by-step rollout exactly."""
-    tr = make_train(gru_cfg(num_steps=64), ReachTargetEnv())
+    tr = make_train(gru_cfg(kind, num_steps=64), ReachTargetEnv())
     runner = tr.init(jax.random.key(0))
     runner = jax.jit(tr.rollout)(runner)[0]                  # start from a non-zero memory
     h0 = runner.hstate
@@ -178,23 +180,25 @@ def test_gru_same_key_same_params():
         np.testing.assert_array_equal(a, b)
 
 
-def test_gru_learns_task_that_needs_memory():
-    """Target shown only on the first step: the GRU must remember it, the MLP can't."""
+@pytest.mark.parametrize("kind", ["gru", "lstm"])
+def test_gru_learns_task_that_needs_memory(kind):
+    """Target shown only on the first step: the GRU/LSTM must remember it, the MLP can't."""
     kw = dict(num_envs=64, num_steps=32, updates=40, hidden=64, lr=1.0e-3, minibatches=4)
     env = ReachTargetEnv(hide_target=True)
-    gru, mlp = make_train(gru_cfg(**kw), env), make_train(small_train_cfg(**kw), env)
+    gru, mlp = make_train(gru_cfg(kind, **kw), env), make_train(small_train_cfg(**kw), env)
     _, m_gru = gru.train_chunk(gru.init(jax.random.key(0)))
     _, m_mlp = mlp.train_chunk(mlp.init(jax.random.key(0)))
     s_gru, s_mlp = np.asarray(m_gru["success_rate"])[-5:].mean(), np.asarray(m_mlp["success_rate"])[-5:].mean()
     assert s_gru >= 0.95 and s_gru > s_mlp + 0.1, (s_gru, s_mlp)
 
 
-def test_ctf_1v0_gru_smoke():
+@pytest.mark.parametrize("kind, width", [("gru", 32), ("lstm", 64)])
+def test_ctf_1v0_gru_smoke(kind, width):
     cfg = load_all(CONFIGS, experiment="f2_1v0_mlp")
     arena = compile_arena(CONFIGS / "maps" / "ctf_open.yaml", cfg.simulation.physics)
-    tr = make_train(gru_cfg(), CTFEnv(cfg, arena))
+    tr = make_train(gru_cfg(kind), CTFEnv(cfg, arena))
     runner, metrics = tr.train_chunk(tr.init(jax.random.key(0)))
-    assert runner.hstate.shape == (16, 32) and finite(metrics)
+    assert runner.hstate.shape == (16, width) and finite(metrics)
 
 
 def test_num_updates_is_whole_chunks():

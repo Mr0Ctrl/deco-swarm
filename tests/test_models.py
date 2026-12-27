@@ -57,5 +57,7 @@ def test_actor_critic_shapes_and_initial_entropy():
 def test_make_model():
     assert isinstance(make_model(CFG.train.model), ActorCritic)
     assert isinstance(make_model(CFG.train.model.__class__(kind="gru", hidden=8)), RecurrentActorCritic)
+    lstm = make_model(CFG.train.model.__class__(kind="lstm", hidden=8))
+    assert isinstance(lstm, RecurrentActorCritic) and lstm.initial_carry(2).shape == (2, 16)
     with pytest.raises(ValueError, match="cnn_gru"):
         make_model(CFG.train.model.__class__(kind="cnn_gru", hidden=8))

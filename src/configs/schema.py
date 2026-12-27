@@ -112,7 +112,7 @@ class PPOConfig:
 
 @dataclass(frozen=True)
 class ModelConfig:
-    kind: str # mlp | cnn_gru
+    kind: str # mlp | gru | lstm
     hidden: int
 
 @dataclass(frozen=True)
