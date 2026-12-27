@@ -1,6 +1,6 @@
 # Where we left off
 
-_Last updated: 2026-12-11_
+_Last updated: 2026-12-21_
 
 ## Status
 - **Phase 0.1** (Python + JAX env) done: uv, Python 3.12, JAX sees the GPU (`CudaDevice`), matmul benchmark in `scratch/`.
@@ -236,8 +236,22 @@ _Last updated: 2026-12-11_
       - easy maps 1.00 for both; the GRU has a shorter median path everywhere
     - **First clear GRU > MLP result** (corridor / labyrinth maps that need memory).
     - s305 is 0 for all models: its doors are 2.0 m (map rule ≥2.5 m). The friend should widen them, or narrow-door maps should be added to training.
-  - Next: add the short-run results to the experiment log; commit (merge + 5-stage curriculum + max_chunks_per_stage + short exps); tell the friend about s305; then a longer GRU run or Phase 3.
+  - Committed `e212b24` and merged into main via PR #6.
 
+- **2026-12-21: main got PR #7 (friend, fix-and-tune).** `mozkaya_new` is an ancestor, so `git pull --ff-only origin main` (the user runs it).
+  - **Intentional (decided by the team, don't flag):**
+    - agent.yaml: FOV 120°, range 10 m; laser `enabled: true`, `range_m` 8. New trainings use the laser.
+    - The friend deleted s4_gen_* and s4_eval_center_trap.
+    - **nav_1v0 is obsolete** (old setup, won't be used), so its failing test is fine.
+  - Also new:
+    - `CTFEnv(random_flip_y=True)` in train.py: chiral maps are mirrored on random resets, never when `map_id` is forced (eval/viewer). `EnvState.flipped` was added, so **old runs can't `--resume`** (checked: field mismatch). `--policy` and `--init-from` still work (they load params only).
+    - `train.py --init-from runs/<run>` (fine-tune into a new run; kind/hidden must match).
+    - `play.py --live-agent` (old policy with the current agent.yaml) and `--map <path>`.
+    - stage3 maps edited: s305 reworked (2 m door caps and centre wall removed, 5 spawns per team). `parse_args` refactors in scripts.
+  - Tests on main: 182 passed, 2 failed (nav_1v0, plus `test_laser_disabled_fire_is_a_no_op` asserting the laser is off). Both come from the intentional changes; the laser test needs updating.
+  - All earlier models were trained with 180°/25 m and the laser off → they're outdated for the new setup.
+
+## Working rules
 - The user does everything (code, files, git). Claude explains, reviews and answers, and acts only on explicit requests. This file is the one exception.
 - Go phase by phase. One commit per sub-phase, made by the user.
 - Guidance style: learn by writing, not by reading external source code. For each step Claude gives the goal, **why it's needed and where it's used in the project**, near-final code (in chat) and a short explanation. The user types it in. No quizzes or exercises.
