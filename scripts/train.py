@@ -11,12 +11,15 @@ curriculum stage, checkpoint, console line. curves.png (+ curriculum.png) at the
 import argparse
 import math
 import sys
+import os
 import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
+
+os.environ.setdefault("TF_CPP_MIN_LOG_LEVEL", "2") # disable warnings
 
 import jax
 import numpy as np
