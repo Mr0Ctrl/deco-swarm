@@ -58,6 +58,12 @@ def test_missing_key(cfg_dir):
         load_all(cfg_dir)
 
 
+def test_key_with_default_may_be_omitted(cfg_dir):
+    """Configs saved by older runs lack newer optional keys: they load with the default."""
+    edit(cfg_dir, "simulation", lambda d: d["physics"].pop("max_moving_walls"))
+    assert load_all(cfg_dir).simulation.physics.max_moving_walls == 8
+
+
 def test_null_required(cfg_dir):
     edit(cfg_dir, "agent", lambda d: d["tagger"].update(range_m=None))
     with pytest.raises(ConfigError, match=r"agent\.tagger\.range_m: null"):
