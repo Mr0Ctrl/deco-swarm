@@ -71,10 +71,11 @@ def test_missing_run_raises(tmp_path):
         load_policy(tmp_path, 909)
 
 
-def test_gru_policy_loads_and_carries_memory(tmp_path):
+@pytest.mark.parametrize("kind, width", [("gru", 16), ("lstm", 32)])
+def test_gru_policy_loads_and_carries_memory(tmp_path, kind, width):
     """2.8.2: a GRU run plays in the viewer: memory goes in and out, reset wipes it."""
     cfg = tiny_cfg()
-    cfg = dataclasses.replace(cfg, train=dataclasses.replace(cfg.train, model=dataclasses.replace(cfg.train.model, kind="gru")))
+    cfg = dataclasses.replace(cfg, train=dataclasses.replace(cfg.train, model=dataclasses.replace(cfg.train.model, kind=kind)))
     env = CTFEnv(cfg, compile_arena(CONFIGS / "maps" / "ctf_open.yaml", cfg.simulation.physics))
     tr = make_train(cfg.train, env)
     runner, _ = tr.train_chunk(tr.init(jax.random.key(0)))
@@ -87,7 +88,7 @@ def test_gru_policy_loads_and_carries_memory(tmp_path):
     n, key = env.num_agents, jax.random.key(2)
     h0 = initial_hstate(pol, n)
     h1, *_ = act(pol.params, h0, obs, jnp.ones(n, bool), key)
-    assert h1.shape == (n, 16) and not np.allclose(h1, 0.0)          # the memory was written
+    assert h1.shape == (n, width) and not np.allclose(h1, 0.0)          # the memory was written
     h_keep, *_ = act(pol.params, h1, obs, jnp.zeros(n, bool), key)
     h_reset, *_ = act(pol.params, h1, obs, jnp.ones(n, bool), key)
     np.testing.assert_allclose(h_reset, h1, atol=1e-6)               # reset = same as from empty memory

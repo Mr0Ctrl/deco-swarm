@@ -29,6 +29,7 @@ import numpy as np
 import pygame
 
 from src.configs import compile_arena, load_all
+from src.envs.procedural import PROCEDURAL, build_procgen
 from src.envs import CTFEnv
 from src.rendering import Camera, PygameRenderer, rays_from_obs
 from src.training.policy import initial_hstate, load_policy, load_run, make_act
@@ -54,7 +55,7 @@ def parse_args(argv=None) -> argparse.Namespace:
     """Parse and validate viewer CLI arguments."""
     parser = argparse.ArgumentParser(description="DECO-SWARM v2 Interactive CTF Viewer")
     parser.add_argument("--mode", choices=["human", "random"], default="human")
-    parser.add_argument("--map", default=None, help="map YAML path (like map_editor.py) or name in configs/maps/ "
+    parser.add_argument("--map", default=None, help="map YAML path (like map_editor.py), name in configs/maps/, or 'procedural' (new map every match) "
                         "(default: the run's map with --policy, else ctf_pillars)")
     parser.add_argument("--team-size", type=int, default=None, choices=[1, 2, 3, 4, 5],
                         help="default: environment.episode.team_size")
@@ -122,8 +123,12 @@ def load_session(args: argparse.Namespace):
 
     team_size = args.team_size or base_cfg.environment.episode.team_size
     cfg = make_configs(base_cfg, team_size, args.laser)
-    arena = compile_arena(resolve_map_path(map_name), cfg.simulation.physics)
-    env = CTFEnv(cfg, arena)
+    if map_name == PROCEDURAL: # a new generated map at every match start (F2 / match end)
+        arena = build_procgen(cfg.environment.procedural, cfg.simulation.physics).template
+        env = CTFEnv(cfg, arena, procedural_ids=(0,))
+    else:
+        arena = compile_arena(resolve_map_path(map_name), cfg.simulation.physics)
+        env = CTFEnv(cfg, arena)
 
     policy = act = hstate = None
     if args.policy:

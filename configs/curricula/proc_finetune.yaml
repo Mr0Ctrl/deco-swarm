@@ -1,0 +1,14 @@
+# Fine-tune a trained 1v0 policy on procedural maps (use with --init-from runs/<run>).
+# Stage 0 re-checks the hand-made maps (passes quickly for a policy that already solves them), then
+# stage 1 trains 50/50: a new random map every episode or one of the hand-made ones (replay 0.5).
+advance_at: 0.9
+replay: 0.5
+min_episodes: 500
+eval_envs: 64
+max_chunks_per_stage: 3
+stages:
+  - name: handmade
+    train: [ctf_open, stage1_single/s101_center_box, stage1_single/s102_center_wall, stage1_single/s103_diag_monolith, stage1_single/s104_wide_barrier, stage2_multi/s201_chevron_field, stage2_multi/s202_diag_islands, stage2_multi/s203_three_lanes, stage2_multi/s204_twin_blocks, ctf_pillars, stage3_corridors/s301_diag_crossroads, stage3_corridors/s302_dashes, stage3_corridors/s303_fortress_loops, stage3_corridors/s304_switchback, stage4_deadends/s401_false_doors, stage4_deadends/s402_alcove_lanes, stage4_deadends/s403_air_pockets, stage4_deadends/s404_comb_maze]
+  - name: procedural
+    train: [procedural]
+    eval: [stage3_corridors/s305_eval_narow_lanes, stage4_deadends/s405_eval_labyrinth, stage5_dynamic/s501_twin_gates, stage5_dynamic/s502_sliding_doors]

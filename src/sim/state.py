@@ -27,6 +27,7 @@ class EnvState(NamedTuple):
     gate_u: jax.Array # (G,) float32  gate position in [0, 1] (0=A, 1=B)
     gate_target: jax.Array # (G,) float32  gate target endpoint (0.0 or 1.0)
     gate_timer: jax.Array # (G,) float32  seconds left in dwell at target
+    arena: object = None # Arena of this match (fixed map, possibly flipped, or a generated one)
 
 class Events(NamedTuple):
     """Per-agent game events. All (N,) bool, OR-ed over the ticks of one decision step."""
@@ -51,7 +52,7 @@ def carrying_mask(flag_state, flag_carrier, n):
     return jnp.any((flag_state[:, None] == CARRIED) & (flag_carrier[:, None] == idx[None, :]), axis=0)
 
 def initial_state(pos, heading_deg, flag_stand, map_id=0, map_probs=None, flipped=False,
-                  gate_u=None, gate_target=None, gate_timer=None):
+                  gate_u=None, gate_target=None, gate_timer=None, arena=None):
     n = pos.shape[0]
     map_probs = jnp.ones(1, jnp.float32) if map_probs is None else map_probs
     pos = pos.astype(jnp.float32)
@@ -77,4 +78,5 @@ def initial_state(pos, heading_deg, flag_stand, map_id=0, map_probs=None, flippe
         gate_u=z0 if gate_u is None else jnp.asarray(gate_u, jnp.float32),
         gate_target=z0 if gate_target is None else jnp.asarray(gate_target, jnp.float32),
         gate_timer=z0 if gate_timer is None else jnp.asarray(gate_timer, jnp.float32),
+        arena=arena,
     )

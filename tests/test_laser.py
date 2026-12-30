@@ -67,7 +67,8 @@ def test_tag_removes_enemy_then_respawn_at_home_spawn():
         _, state, *_ = STEP(jax.random.key(3 + k), state, NOOP)
     assert bool(state.alive[2])
     np.testing.assert_allclose(state.pos[2], ENV.home_pose[2, :2], atol=1e-4)
-    np.testing.assert_allclose(state.heading_deg[2], ENV.home_pose[2, 2], atol=1e-4)
+    # heading: this match's spawn heading (random with episode.random_spawn_heading)
+    np.testing.assert_allclose(state.heading_deg[2], state.arena.spawns[BLUE, 0, 2], atol=1e-4)
 
 
 def test_out_of_range_misses():

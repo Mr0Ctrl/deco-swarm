@@ -12,7 +12,7 @@ import jax.numpy as jnp
 from flax import serialization
 
 from src.configs import from_dict
-from src.models import ACTION_DIMS, MultiCategorical, make_model
+from src.models import ACTION_DIMS, MultiCategorical, is_recurrent, make_model
 from src.training.checkpoint import CKPT_NAME, load_meta
 
 
@@ -40,7 +40,7 @@ def load_policy(run_dir, obs_size: int) -> Policy:
     ckpt = _ckpt_dir(run_dir)
     cfg, meta = load_run(ckpt)
     model = make_model(cfg.train.model, ACTION_DIMS, num_rays=cfg.agent.perception.ray_count)
-    recurrent = cfg.train.model.kind == "gru"
+    recurrent = is_recurrent(cfg.train.model.kind)
     if recurrent:                                                          # structure + shapes
         template = model.init(jax.random.key(0), model.initial_carry(1),
                               (jnp.zeros((1, 1, obs_size)), jnp.zeros((1, 1), bool)))

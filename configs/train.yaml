@@ -14,8 +14,9 @@ ppo:
   max_grad_norm: 0.5 # global gradient norm clip
 
 model:
-  kind: mlp # mlp | cnn_gru
+  kind: mlp # mlp | gru | lstm
   hidden: 256 # hidden layer width
 
 log:
   updates_per_chunk: 50 # updates per jit call; log + checkpoint between chunks
+  snapshot_every: 10_000_000 # keep a checkpoint copy every N env steps (runs/<run>/snapshots/step_10M ...); 0 = off

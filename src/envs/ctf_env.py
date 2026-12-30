@@ -14,6 +14,8 @@ from src.sim.raycast import RAY_FEATURES, cast_rays, flag_visibility, ray_featur
 from src.sim.rules import apply_rules
 from src.sim.state import BLUE, HOME, RED, EnvState, agent_team, carrying_mask, initial_state, no_events
 
+from .procedural import build_procgen, generate_arena
+
 # self state: prev action (4), carrying, own flag home, enemy flag home, in own base, cooldown
 NUM_SELF = 9
 
@@ -23,13 +25,22 @@ class CTFEnv:
     arenas: one Arena or a list of them (curriculum). Each match is played on one arena,
     `state.map_id`; on (auto-)reset a new one is drawn with `state.map_probs`, so a curriculum
     changes the map mix by editing that array, without recompiling.
+    procedural_ids: map ids whose arena is generated anew at every reset (src/envs/procedural.py);
+    their entry in `arenas` is only a same-shaped placeholder. The match's arena lives in `state.arena`.
     """
-    def __init__(self, cfg: Configs, arenas, map_probs=None, random_flip_y: bool = False):
+    def __init__(self, cfg: Configs, arenas, map_probs=None, random_flip_y: bool = False, procedural_ids=()):
         self.cfg = cfg
         self.random_flip_y = random_flip_y
         arenas = [arenas] if isinstance(arenas, Arena) else list(arenas)
         self.num_maps = len(arenas)
         self.arenas = stack_arenas(arenas) # every leaf gets a leading (M,) axis
+        self.procedural_ids = tuple(int(i) for i in procedural_ids)
+        if any(not 0 <= i < self.num_maps for i in self.procedural_ids):
+            raise ConfigError(f"procedural_ids {self.procedural_ids} out of range for {self.num_maps} maps")
+        self.procedural_mask = jnp.zeros(self.num_maps, bool).at[jnp.asarray(self.procedural_ids, jnp.int32)].set(True)
+        self.has_procedural = bool(self.procedural_ids)
+        if self.has_procedural:
+            self.procgen = build_procgen(cfg.environment.procedural, cfg.simulation.physics)
         self.has_gates = bool(self.arenas.gate_mask.any())
         if map_probs is None:
             map_probs = jnp.ones(self.num_maps)
@@ -51,8 +62,8 @@ class CTFEnv:
         if cfg.agent.tagger.hits_to_tag != 1:
             raise ConfigError("agent.tagger.hits_to_tag: only 1 (single-hit tagging) is implemented")
         # respawn point: agent i of a team always comes back at that team's spawn i (C4)
-        slot = jnp.arange(self.num_agents) % self.team_size
-        self.home_poses = self.arenas.spawns[:, self.team, slot] # (M, N, 3)
+        self.slot = jnp.arange(self.num_agents) % self.team_size
+        self.home_poses = self.arenas.spawns[:, self.team, self.slot] # (M, N, 3)
         self.home_pose = self.home_poses[0] # map 0 (single-map envs)
         ep = cfg.environment.episode
         if ep.opponents not in ("active", "none"):
@@ -61,11 +72,8 @@ class CTFEnv:
         self.in_play = (self.team == RED) | (ep.opponents == "active") # (N,) bool
 
     def arena_of(self, state) -> Arena:
-        """The arena this state's match is played on."""
-        a = jax.tree.map(lambda x: x[state.map_id], self.arenas)
-        if not self.random_flip_y:
-            return a
-        return jax.lax.cond(state.flipped, flip_arena_y, lambda x: x, a)
+        """The arena this state's match is played on (chosen, flipped or generated at reset)."""
+        return state.arena
 
     # reset
     def reset(self, key, map_probs=None, map_id=None):
@@ -83,8 +91,16 @@ class CTFEnv:
                 flipped = jax.random.bernoulli(k_flip)
         map_id = jnp.asarray(map_id, jnp.int32)
         a = jax.tree.map(lambda x: x[map_id], self.arenas)
+        if self.has_procedural: # static: envs without procedural maps keep their random stream
+            key, k_gen = jax.random.split(key)
+            gen = generate_arena(k_gen, self.procgen, self.cfg.environment.procedural)
+            a = jax.tree.map(lambda g, x: jnp.where(self.procedural_mask[map_id], g, x), gen, a)
         if self.random_flip_y:
             a = jax.lax.cond(flipped, flip_arena_y, lambda x: x, a)
+        if self.cfg.environment.episode.random_spawn_heading: # stored in the arena: respawns use it too
+            key, k_head = jax.random.split(key)
+            h = jax.random.uniform(k_head, a.spawn_mask.shape, minval=0.0, maxval=360.0)
+            a = a._replace(spawns=a.spawns.at[..., 2].set(jnp.where(a.spawn_mask, h, 0.0)))
         pos, heading = [], []
         key, k_spawn, k_gate = jax.random.split(key, 3)
         for t, k in enumerate(jax.random.split(k_spawn, 2)):
@@ -100,7 +116,7 @@ class CTFEnv:
             gu = gt = gtm = jnp.zeros(G, jnp.float32)
         state = initial_state(jnp.concatenate(pos), jnp.concatenate(heading), a.flag_stand,
                               map_id, probs, flipped=flipped,
-                              gate_u=gu, gate_target=gt, gate_timer=gtm)._replace(alive=self.in_play)
+                              gate_u=gu, gate_target=gt, gate_timer=gtm, arena=a)._replace(alive=self.in_play)
         return self.get_obs(state), state
     
     # step
@@ -110,7 +126,7 @@ class CTFEnv:
         body, tagger, rules = self.cfg.agent.body, self.cfg.agent.tagger, self.cfg.environment.rules
         if tagger.enabled: # static config: with the laser off nobody dies, so skip it all
             state = state._replace(tag_cooldown=jnp.maximum(state.tag_cooldown - self.dt, 0.0))
-            state = respawn(state, self.home_poses[state.map_id], self.dt)
+            state = respawn(state, a.spawns[self.team, self.slot], self.dt) # this match's (flipped) arena
             state = state._replace(alive=state.alive & self.in_play)
 
         if self.has_gates:

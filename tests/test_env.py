@@ -118,8 +118,8 @@ def test_prev_action_is_stored_and_observed():
     act = NOOP.at[0].set(jnp.array([1, 2, 1, 1]))                 # forward, right, left turn, fire
     obs, state, *_ = ENV.step(jax.random.key(1), state, act)
     assert state.prev_action[0].tolist() == [1, 2, 1, 1]
-    np.testing.assert_allclose(obs[0, -9:-5], [1.0, -1.0, 1.0, 1.0])  # self state starts with it
-    np.testing.assert_allclose(obs[1, -9:-5], [0.0, 0.0, 0.0, 0.0])
+    np.testing.assert_allclose(obs[0, 900:904], [1.0, -1.0, 1.0, 1.0])  # self state starts with it
+    np.testing.assert_allclose(obs[1, 900:904], [0.0, 0.0, 0.0, 0.0])
 
 
 def test_self_state_fields():
@@ -130,7 +130,7 @@ def test_self_state_fields():
                            flag_state=state.flag_state.at[BLUE].set(CARRIED).at[RED].set(STRAY),
                            flag_carrier=state.flag_carrier.at[BLUE].set(0),
                            tag_cooldown=state.tag_cooldown.at[0].set(CFG.agent.tagger.cooldown_s / 2))
-    selfs = ENV.get_obs(state)[:, -5:]
+    selfs = ENV.get_obs(state)[:, 904:909]                # self block = obs[900:909]
     np.testing.assert_allclose(selfs[0], [1.0, 0.0, 0.0, 1.0, 0.5])    # red_0
     np.testing.assert_allclose(selfs[2], [0.0, 0.0, 0.0, 0.0, 0.0])    # blue_0: own flag carried away
 
@@ -226,3 +226,4 @@ def test_random_flip_y():
     # forced map_id (eval/viewer) never flips
     _, s_eval = env.reset(k_t, map_id=0)
     assert not bool(s_eval.flipped)
+

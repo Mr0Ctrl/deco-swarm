@@ -17,6 +17,7 @@ import numpy as np
 import yaml
 
 from src.configs import ConfigError, compile_arena
+from src.envs.procedural import PROCEDURAL, build_procgen
 from src.models import MultiCategorical
 
 TOP_KEYS = {"advance_at", "replay", "min_episodes", "eval_envs", "max_chunks_per_stage", "stages"}
@@ -125,8 +126,22 @@ def single_map(name: str) -> Curriculum:
     return Curriculum(stages=(Stage("single", (name,)),))
 
 
-def compile_maps(curriculum: Curriculum, maps_dir, physics):
-    return [compile_arena(Path(maps_dir) / f"{m}.yaml", physics) for m in curriculum.maps]
+def compile_maps(curriculum: Curriculum, maps_dir, physics, procedural_cfg=None):
+    """One Arena per curriculum map. `procedural` gets a same-shaped placeholder (generated per reset)."""
+    out = []
+    for m in curriculum.maps:
+        if m == PROCEDURAL:
+            if procedural_cfg is None:
+                raise ValueError("curriculum uses 'procedural': pass procedural_cfg (environment.procedural)")
+            out.append(build_procgen(procedural_cfg, physics).template)
+        else:
+            out.append(compile_arena(Path(maps_dir) / f"{m}.yaml", physics))
+    return out
+
+
+def procedural_ids(curriculum: Curriculum) -> tuple:
+    """Map ids that CTFEnv must generate at every reset."""
+    return tuple(i for i, m in enumerate(curriculum.maps) if m == PROCEDURAL)
 
 
 def short_name(map_name: str) -> str:

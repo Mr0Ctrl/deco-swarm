@@ -229,3 +229,16 @@ scratch/
 # Training runs (TensorBoard logs, checkpoints, plots)
 runs/
 media/maps/
+# experiments/curricula stay local, except the ones tests and training load
+configs/experiments/*
+!configs/experiments/f2_1v0_mlp.yaml
+!configs/experiments/f2_1v0_gru.yaml
+!configs/experiments/f2_1v0_curriculum.yaml
+configs/curricula/*
+!configs/curricula/nav_1v0.yaml
+!configs/curricula/nav_1v0_proc.yaml
+!configs/curricula/proc_finetune.yaml
+todo.md
+memory.md
+**.docx
+**.docs

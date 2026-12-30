@@ -1,3 +1,4 @@
+import dataclasses
 from dataclasses import dataclass
 
 # agent.yaml
@@ -35,6 +36,7 @@ class EpisodeConfig:
     team_size: int
     score_limit: int | None # None = time limit only (FTW)
     opponents: str # active | none (none: Blue never spawns, 1v0 tasks)
+    random_spawn_heading: bool = False # spawn/respawn facing a random direction (drawn per match)
 
 @dataclass(frozen=True)
 class RulesConfig:
@@ -54,10 +56,22 @@ class RewardsConfig:
     progress_weight: float # potential-based shaping toward the current target, 0 = off
 
 @dataclass(frozen=True)
+class ProceduralConfig:
+    """Maps generated at every reset (curriculum map name `procedural`, src/envs/procedural.py)."""
+    width_m: float = 60.0
+    height_m: float = 40.0
+    cell_m: float = 5.0 # corridor width: one cell
+    min_walls: int = 10 # wall PAIRS (rotate_180 twins) per map, drawn uniformly in [min, max]
+    max_walls: int = 28 # 2 * max_walls + 4 border segments <= simulation.physics.max_segments
+    tries: int = 4 # candidates per reset; the first with connected bases wins, else an open map
+    random_home: bool = True # home block (base, flag, spawns) anywhere in its half; False = left/right middle
+
+@dataclass(frozen=True)
 class EnvironmentConfig:
     episode: EpisodeConfig
     rules: RulesConfig
     rewards: RewardsConfig
+    procedural: ProceduralConfig = dataclasses.field(default_factory=ProceduralConfig)
 
 # simulation.yaml
 @dataclass(frozen=True)
@@ -112,12 +126,13 @@ class PPOConfig:
 
 @dataclass(frozen=True)
 class ModelConfig:
-    kind: str # mlp | cnn_gru
+    kind: str # mlp | gru | lstm
     hidden: int
 
 @dataclass(frozen=True)
 class LogConfig:
     updates_per_chunk: int
+    snapshot_every: int = 0 # env steps between kept checkpoints (runs/<run>/snapshots/); 0 = off
 
 @dataclass(frozen=True)
 class TrainConfig:
