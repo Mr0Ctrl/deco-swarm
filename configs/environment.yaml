@@ -4,6 +4,7 @@ episode:
   team_size: 2             # FTW: 2v2
   score_limit: 3           # first team to 3 wins -> terminated (B4, B5); null = time limit only
   opponents: active # active | none (none: Blue agents stay dead, for 1v0)
+  random_spawn_heading: true # spawn facing a random direction, not at the enemy (all maps)
 
 rules:
   requires_own_flag_at_home: true   # FTW
@@ -19,3 +20,12 @@ rewards:                   # shaping; revisit in Phase 2 (FTW: win/draw/loss + e
   carrier_tag_bonus: 1.0   # ... that was carrying a flag
   collision_penalty: -0.02 # per decision step touching a wall (negative = penalty)
   progress_weight: 0.0     # potential-based shaping (Ng 1999); 0 = off, try ~1.0 if sparse rewards don't learn
+
+procedural:                # maps generated at every reset (curriculum map name: procedural)
+  width_m: 60.0
+  height_m: 40.0
+  cell_m: 5.0              # grid cell = corridor width (map rule >= 2.5 m)
+  min_walls: 10            # wall pairs per map (rotate_180 twins), uniform in [min, max]
+  max_walls: 28            # 2 * max_walls + 4 border <= simulation.physics.max_segments (64)
+  tries: 4                 # candidates per reset; first with connected bases wins, else open map
+  random_home: true        # home block anywhere in its half (twin for blue); spawns in the half disc in front of the base

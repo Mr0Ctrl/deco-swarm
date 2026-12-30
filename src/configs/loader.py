@@ -36,10 +36,12 @@ def _build(cls, data, path):
     unknown = data.keys() - hints.keys()
     if unknown:
         raise ConfigError(f"{path}: unknown keys {sorted(unknown)}")
-    missing = hints.keys() - data.keys()
+    optional = {f.name for f in dataclasses.fields(cls)
+                if f.default is not dataclasses.MISSING or f.default_factory is not dataclasses.MISSING}
+    missing = hints.keys() - data.keys() - optional       # keys with a default may be omitted (older run configs)
     if missing:
         raise ConfigError(f"{path}: missing keys {sorted(missing)}")
-    return cls(**{name: _convert(tp, data[name], f"{path}.{name}") for name, tp in hints.items()})
+    return cls(**{name: _convert(tp, data[name], f"{path}.{name}") for name, tp in hints.items() if name in data})
 
 def _read_yaml(path):
     with open(path, encoding="utf-8") as f:

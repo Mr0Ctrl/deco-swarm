@@ -7,6 +7,8 @@ curriculum stage, checkpoint, console line. curves.png (+ curriculum.png) at the
     uv run python scripts/train.py --resume runs/<run>                              # continue from checkpoint
     uv run python scripts/train.py --exp f2_1v0_gru --init-from runs/<run>          # fine-tune into new run
     uv run tensorboard --logdir runs/                                               # live curves
+Snapshots (train.log.snapshot_every) land in runs/<run>/snapshots/step_<N>M; any of them works with
+play.py --policy and --init-from like the run folder itself (--resume always continues from ckpt/).
 """
 import argparse
 import math
@@ -29,7 +31,7 @@ from src.configs import load_all
 from src.envs import CTFEnv
 from src.training.checkpoint import load_checkpoint, load_meta, save_checkpoint
 from src.training.curriculum import (compile_maps, curriculum_from_dict, load_curriculum, make_evaluator,
-                                     set_map_probs, short_name, single_map)
+                                     procedural_ids, set_map_probs, short_name, single_map)
 from src.training.policy import load_policy
 from src.training.ppo import make_train
 from src.training.run_log import MetricLogger, load_run_config, make_run_dir, plot_metrics
@@ -77,8 +79,8 @@ def setup_run(args: argparse.Namespace):
         run_dir = make_run_dir(args.runs_dir, exp, cfg)
         (run_dir / "curriculum.yaml").write_text(yaml.safe_dump(curr.to_dict(), sort_keys=False))
 
-    env = CTFEnv(cfg, compile_maps(curr, MAPS, cfg.simulation.physics), map_probs=curr.probs(stage),
-                 random_flip_y=True)
+    env = CTFEnv(cfg, compile_maps(curr, MAPS, cfg.simulation.physics, cfg.environment.procedural),
+                 map_probs=curr.probs(stage), random_flip_y=True, procedural_ids=procedural_ids(curr))
     trainer = make_train(cfg.train, env)
     runner = trainer.init(jax.random.key(seed))
     update = 0
@@ -157,6 +159,13 @@ def finalize_run(logger: MetricLogger, curr_logger: MetricLogger, run_dir: Path,
         print("curriculum:", plot_metrics(run_dir / "curriculum.csv", run_dir / "curriculum.png", keys=keys))
 
 
+def snapshot_mark(env_steps: int, chunk_steps: int, every: int) -> int:
+    """The multiple of `every` crossed by the chunk that ended at env_steps, else 0 (also when every = 0)."""
+    if every <= 0 or env_steps // every == (env_steps - chunk_steps) // every:
+        return 0
+    return env_steps // every * every
+
+
 def main(argv=None):
     args = parse_args(argv)
     cfg, curr, run_dir, env, trainer, runner, exp, seed, update, stage, stage_chunks = setup_run(args)
@@ -192,9 +201,13 @@ def main(argv=None):
                 curr, curr_logger, evaluate, eval_key, eval_maps, runner, metrics,
                 map_eps, map_succ, stage, stage_chunks, update, total_chunks, per_chunk, env_steps, sps,
             )
-            save_checkpoint(run_dir / "ckpt", runner, update=update, env_steps=env_steps, cfg=cfg,
-                            extra={"exp": exp, "map": curr.stages[stage].train[0], "seed": seed,
-                                   "curriculum": curr.to_dict(), "stage": stage, "stage_chunks": stage_chunks})
+            ckpt_kw = dict(update=update, env_steps=env_steps, cfg=cfg,
+                           extra={"exp": exp, "map": curr.stages[stage].train[0], "seed": seed,
+                                  "curriculum": curr.to_dict(), "stage": stage, "stage_chunks": stage_chunks})
+            save_checkpoint(run_dir / "ckpt", runner, **ckpt_kw)
+            mark = snapshot_mark(env_steps, per_chunk * steps_per_update, cfg.train.log.snapshot_every)
+            if mark: # this chunk crossed a multiple of snapshot_every: keep a copy (same format as ckpt/)
+                save_checkpoint(run_dir / "snapshots" / f"step_{mark / 1e6:g}M", runner, **ckpt_kw)
             chunks_done += 1
             if args.max_chunks and chunks_done >= args.max_chunks:
                 break
