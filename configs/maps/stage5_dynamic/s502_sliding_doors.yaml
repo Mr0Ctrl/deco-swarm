@@ -1,0 +1,49 @@
+name: s502_sliding_doors
+# Two full-height walls, each with ONE 5 m doorway. A sliding door shuttles between
+# closed (A: covers the doorway completely) and open (B: parked over the solid wall).
+# Cycle: 4 s closed -> 5 s sliding -> 4 s open -> 5 s sliding; both doors move in sync,
+# so the agent must time its crossing (wait while closed, or rush while it opens).
+symmetry: rotate_180       # (x, y, h) -> (W - x, H - y, h + 180)
+dimensions:
+  width_m: 60.0
+  height_m: 40.0
+
+bases:                     # [x, y, radius_m]
+  red: [6.0, 20.0, 3.0]
+  blue: [54.0, 20.0, 3.0]
+
+flags:
+  red: [6.0, 20.0]
+  blue: [54.0, 20.0]
+  radius_m: 0.6
+
+spawns:                    # [x, y, heading_deg]
+  red:
+    - [10.0, 20.0, 0.0]
+    - [10.0, 15.0, 0.0]
+    - [10.0, 25.0, 0.0]
+  blue:
+    - [50.0, 20.0, 180.0]
+    - [50.0, 25.0, 180.0]
+    - [50.0, 15.0, 180.0]
+
+walls:
+  segments:
+    # red-side wall, doorway y 14..19
+    - [[20.0, 0.0], [20.0, 14.0]]
+    - [[20.0, 19.0], [20.0, 40.0]]
+    # blue-side wall (rotated twin), doorway y 21..26
+    - [[40.0, 40.0], [40.0, 26.0]]
+    - [[40.0, 21.0], [40.0, 0.0]]
+    # centre divider: no straight line between the two doorways
+    - [[30.0, 15.0], [30.0, 25.0]]
+  boxes: []
+  moving_gates:
+    - a: [[20.0, 14.0], [20.0, 19.0]]   # closed: fills the doorway
+      b: [[20.0, 19.0], [20.0, 24.0]]   # open: slid up over the wall
+      speed_mps: 1.0
+      dwell_s: 4.0
+    - a: [[40.0, 26.0], [40.0, 21.0]]
+      b: [[40.0, 21.0], [40.0, 16.0]]
+      speed_mps: 1.0
+      dwell_s: 4.0
