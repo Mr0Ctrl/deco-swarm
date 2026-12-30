@@ -1,0 +1,18 @@
+# Ablation: shorter planning horizon (gamma: 0.99 -> ~10 s effective horizon).
+# Base: lstm_tuning/base (gamma: 0.995 -> ~20 s)
+environment:
+  episode:
+    team_size: 1
+    max_steps: 1200
+    score_limit: 4
+    opponents: none
+
+train:
+  ppo:
+    total_timesteps: 60_000_000
+    num_steps: 256
+    num_minibatches: 16
+    gamma: 0.99
+  model:
+    kind: lstm
+    hidden: 256

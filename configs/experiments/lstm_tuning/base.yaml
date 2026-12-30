@@ -1,0 +1,18 @@
+# Baseline LSTM configuration matching the previous MLP / GRU / LSTM comparison.
+# Run: uv run python scripts/train.py --exp lstm_tuning/base --curriculum nav_1v0_proc
+environment:
+  episode:
+    team_size: 1
+    max_steps: 1200
+    score_limit: 4
+    opponents: none
+
+train:
+  ppo:
+    total_timesteps: 60_000_000
+    num_steps: 256
+    num_minibatches: 16
+    gamma: 0.995
+  model:
+    kind: lstm
+    hidden: 256

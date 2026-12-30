@@ -1,0 +1,19 @@
+# Ablation: stronger critic loss weight (vf_coef: 1.0) on shared CNN+LSTM representation.
+# Base: lstm_tuning/base (vf_coef: 0.5)
+environment:
+  episode:
+    team_size: 1
+    max_steps: 1200
+    score_limit: 4
+    opponents: none
+
+train:
+  ppo:
+    total_timesteps: 60_000_000
+    num_steps: 256
+    num_minibatches: 16
+    gamma: 0.995
+    vf_coef: 1.0
+  model:
+    kind: lstm
+    hidden: 256

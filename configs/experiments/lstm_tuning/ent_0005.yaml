@@ -1,0 +1,19 @@
+# Ablation: lower entropy bonus (ent_coef: 0.005, faster commitment / less exploration).
+# Base: lstm_tuning/base (ent_coef: 0.01)
+environment:
+  episode:
+    team_size: 1
+    max_steps: 1200
+    score_limit: 4
+    opponents: none
+
+train:
+  ppo:
+    total_timesteps: 60_000_000
+    num_steps: 256
+    num_minibatches: 16
+    gamma: 0.995
+    ent_coef: 0.005
+  model:
+    kind: lstm
+    hidden: 256

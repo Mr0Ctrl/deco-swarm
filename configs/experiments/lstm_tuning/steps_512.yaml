@@ -1,0 +1,19 @@
+# Ablation: longer BPTT memory credit window (num_steps: 512 = 51.2 s at 10 Hz).
+# Base: lstm_tuning/base (num_steps: 256).
+# Uses num_minibatches: 32 to keep decisions/grad step = 16 * 512 = 8192 (same VRAM as base).
+environment:
+  episode:
+    team_size: 1
+    max_steps: 1200
+    score_limit: 4
+    opponents: none
+
+train:
+  ppo:
+    total_timesteps: 60_000_000
+    num_steps: 512
+    num_minibatches: 32
+    gamma: 0.995
+  model:
+    kind: lstm
+    hidden: 256

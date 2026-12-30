@@ -1,0 +1,19 @@
+# Ablation: shorter GAE credit assignment (gae_lambda: 0.90, more critic bootstrapping).
+# Base: lstm_tuning/base (gae_lambda: 0.95)
+environment:
+  episode:
+    team_size: 1
+    max_steps: 1200
+    score_limit: 4
+    opponents: none
+
+train:
+  ppo:
+    total_timesteps: 60_000_000
+    num_steps: 256
+    num_minibatches: 16
+    gamma: 0.995
+    gae_lambda: 0.90
+  model:
+    kind: lstm
+    hidden: 256
