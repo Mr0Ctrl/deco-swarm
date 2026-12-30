@@ -5,7 +5,7 @@ advance_at: 0.9 # stage k -> k+1 when train success on stage k AND on every eval
 replay: 0.25 # share of resets on maps of earlier stages (against forgetting)
 min_episodes: 500 # finished training episodes on stage k needed before advancing
 eval_envs: 64 # parallel eval episodes per eval map (sampled actions, like training)
-max_chunks_per_stage: 10 # move on after 3 chunks (~20M steps) even if the gate is not met
+max_chunks_per_stage: 2 # move on after 2 chunks even if the gate is not met
 stages:
   - name: open
     train: [ctf_open]

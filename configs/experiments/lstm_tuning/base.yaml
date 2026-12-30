@@ -9,7 +9,7 @@ environment:
 
 train:
   ppo:
-    total_timesteps: 60_000_000
+    total_timesteps: 80_000_000 # 13 chunks x 50 updates (85.2M steps) -> leaves 3+ chunks for Stage 5
     num_steps: 256
     num_minibatches: 16
     gamma: 0.995

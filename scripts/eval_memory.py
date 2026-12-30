@@ -7,9 +7,10 @@ Runs two paired evaluations with identical maps, spawns, and RNG keys:
 Reports completion rate, mean captures, per-capture lap times (T1..Tk), in-episode speedup
 (T1 / mean(T2..Tk)), and the causal memory gain (T2..Tk_wipe - T2..Tk_keep).
 
-    uv run python scripts/eval_memory.py --policy runs/<run>
-    uv run python scripts/eval_memory.py --policy runs/<run> --map stage4_deadends/s405_eval_labyrinth --episodes 256
-    uv run python scripts/eval_memory.py --policy runs/<r1> runs/<r2> --map procedural --greedy --csv memory_eval.csv
+    uv run python scripts/eval_memory.py --policy runs/<run> --map all
+    uv run python scripts/eval_memory.py --policy runs/<run> --map eval --episodes 256
+    uv run python scripts/eval_memory.py --policy runs/<run> --map stage4_deadends/s405_eval_labyrinth procedural
+    uv run python scripts/eval_memory.py --policy runs/<r1> runs/<r2> --map all --greedy --csv memory_eval.csv
 """
 import argparse
 import csv
@@ -41,13 +42,15 @@ MAPS = ROOT / "configs" / "maps"
 def parse_args(argv=None) -> argparse.Namespace:
     ap = argparse.ArgumentParser(description="Evaluate in-episode recurrent memory via capture lap times")
     ap.add_argument("--policy", nargs="+", required=True, help="one or more run folders (or snapshot folders)")
-    ap.add_argument("--map", default=PROCEDURAL, help="map path/name under configs/maps/ or 'procedural' (default)")
+    ap.add_argument("--map", nargs="+", default=["all"],
+                    help="one or more map paths/names, 'procedural', 'eval' (all *_eval_* + stage5_dynamic + procedural), or 'all' (default)")
     ap.add_argument("--episodes", type=int, default=256, help="parallel episodes per mode (default: 256)")
     ap.add_argument("--score-limit", type=int, default=None, help="override episode score_limit (default: from policy)")
     ap.add_argument("--max-steps", type=int, default=None, help="override episode max_steps (default: from policy)")
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--greedy", action="store_true", help="use mode actions instead of sampling")
-    ap.add_argument("--csv", default=None, help="optional path to append/write summary CSV")
+    ap.add_argument("--csv", default=None, help="optional path to write summary CSV")
+    ap.add_argument("--laps-csv", default=None, help="optional path to write raw per-episode T1..Tk CSV (defaults to <csv>_laps.csv when --csv is set)")
     return ap.parse_args(argv)
 
 
@@ -141,101 +144,207 @@ def evaluate_mode(policy, env: CTFEnv, num_episodes: int, score_limit: int, gree
     cap_times = np.asarray(cap_times)
     caps = np.asarray(caps)
 
-    laps = []
+    laps_med = []
     for k in range(K):
         vals = cap_times[:, k]
-        valid = vals[~np.isnan(vals)]
-        laps.append(float(valid.mean()) if len(valid) else float("nan"))
+        valid = vals[np.isfinite(vals)]
+        laps_med.append(float(np.median(valid)) if len(valid) else float("nan"))
     later = cap_times[:, 1:].reshape(-1) if K > 1 else np.array([], dtype=np.float32)
-    later = later[~np.isnan(later)]
-    t1 = laps[0]
-    t_later = float(later.mean()) if len(later) else float("nan")
-    speedup = (t1 / t_later) if (K > 1 and np.isfinite(t1) and np.isfinite(t_later) and t_later > 0) else float("nan")
+    later = later[np.isfinite(later)]
+    t1_med = laps_med[0]
+    t_later_med = float(np.median(later)) if len(later) else float("nan")
+    speedup = (t1_med / t_later_med) if (K > 1 and np.isfinite(t1_med) and np.isfinite(t_later_med) and t_later_med > 0) else float("nan")
+
+    # Total episode steps capped at max_steps for unfinished episodes (eliminates survivorship bias)
+    total_time = np.where(caps >= score_limit, np.nansum(cap_times, axis=1), float(max_steps))
 
     return {
         "completion": float(np.mean(caps >= score_limit)),
         "mean_caps": float(np.mean(caps)),
-        "laps": laps,
-        "t1": t1,
-        "t_later": t_later,
+        "laps_med": laps_med,
+        "t1_med": t1_med,
+        "t_later_med": t_later_med,
         "speedup": speedup,
+        "total_med": float(np.median(total_time)),
+        "cap_times": cap_times,
+        "caps": caps,
     }
+
+
+def resolve_maps(map_args: list[str]) -> list[str]:
+    """Expand special map keywords ('all', 'eval') into an ordered list of map identifiers."""
+    out: list[str] = []
+    for arg in map_args:
+        if arg == "all":
+            found = sorted(p.relative_to(MAPS).with_suffix("").as_posix() for p in MAPS.rglob("*.yaml"))
+            out.extend(found)
+            out.append(PROCEDURAL)
+        elif arg == "eval":
+            evals = sorted(p.relative_to(MAPS).with_suffix("").as_posix() for p in MAPS.rglob("*eval*.yaml"))
+            dyn = sorted(p.relative_to(MAPS).with_suffix("").as_posix() for p in (MAPS / "stage5_dynamic").glob("*.yaml"))
+            out.extend(evals + dyn + [PROCEDURAL])
+        else:
+            out.append(arg)
+    return list(dict.fromkeys(out))
+
+
+def _nanmean(vals) -> float:
+    arr = np.asarray(vals, dtype=np.float64)
+    arr = arr[np.isfinite(arr)]
+    return float(arr.mean()) if len(arr) else float("nan")
 
 
 def main(argv=None):
     args = parse_args(argv)
+    map_list = resolve_maps(args.map)
+    laps_csv_path = args.laps_csv
+    if laps_csv_path is None and args.csv is not None:
+        cp = Path(args.csv)
+        laps_csv_path = str(cp.with_name(f"{cp.stem}_laps{cp.suffix}"))
     rows = []
-    print(f"map={args.map} | episodes={args.episodes} | greedy={args.greedy} | seed={args.seed}")
-    print("-" * 100)
+    lap_rows = []
+    print(f"maps={len(map_list)} | episodes={args.episodes}/map | greedy={args.greedy} | seed={args.seed}")
+    print("=" * 124)
 
     for pol_path in args.policy:
         t0 = time.perf_counter()
         tmp_cfg, _ = load_run(pol_path)  # read metadata first to build env with true obs_size
-        env = build_env(tmp_cfg, args.map, args.score_limit, args.max_steps)
-        policy = load_policy(pol_path, env.obs_size)
-        sl = env.cfg.environment.episode.score_limit
+        sl = args.score_limit if args.score_limit is not None else tmp_cfg.environment.episode.score_limit
         if sl is None:
             raise SystemExit(f"{pol_path}: score_limit is null; pass --score-limit N")
-        dt_step = 1.0 / (policy.cfg.simulation.physics.tick_hz / policy.cfg.environment.episode.action_repeat)
-
-        keep = evaluate_mode(policy, env, args.episodes, sl, args.greedy, wipe_on_cap=False, seed=args.seed)
-        if policy.recurrent:
-            wipe = evaluate_mode(policy, env, args.episodes, sl, args.greedy, wipe_on_cap=True, seed=args.seed)
-        else:
-            wipe = keep
-
-        mem_gain_steps = wipe["t_later"] - keep["t_later"]
-        mem_gain_s = mem_gain_steps * dt_step
-        comp_gain = keep["completion"] - wipe["completion"]
-        elapsed = time.perf_counter() - t0
-
-        kind = policy.cfg.train.model.kind
-        hid = policy.cfg.train.model.hidden
+        policy = None
+        pol_rows = []
         name = Path(pol_path).name
-        laps_keep = " ".join(f"T{i+1}={v:5.1f}" for i, v in enumerate(keep["laps"]))
-        laps_wipe = " ".join(f"T{i+1}={v:5.1f}" for i, v in enumerate(wipe["laps"]))
-        print(f"{name} ({kind}-{hid}, step={policy.meta.get('env_steps', 0):,}) [{elapsed:.1f}s]")
-        print(f"  keep: comp={keep['completion']:.3f} caps={keep['mean_caps']:.2f} | {laps_keep} | speedup={keep['speedup']:.3f}x")
-        if policy.recurrent:
-            print(f"  wipe: comp={wipe['completion']:.3f} caps={wipe['mean_caps']:.2f} | {laps_wipe} | speedup={wipe['speedup']:.3f}x")
-            print(f"  -> causal memory gain (T2+ wipe - keep): {mem_gain_steps:+.1f} steps ({mem_gain_s:+.2f} s) | comp delta: {comp_gain:+.3f}")
-        else:
-            print("  (non-recurrent model: keep == wipe, memory gain = 0.0)")
-        print()
 
-        row = {
-            "policy": name,
-            "kind": kind,
-            "hidden": hid,
-            "env_steps": policy.meta.get("env_steps", 0),
-            "map": args.map,
-            "episodes": args.episodes,
-            "greedy": args.greedy,
-            "keep_comp": keep["completion"],
-            "keep_mean_caps": keep["mean_caps"],
-            "keep_t1": keep["t1"],
-            "keep_t_later": keep["t_later"],
-            "keep_speedup": keep["speedup"],
-            "wipe_comp": wipe["completion"],
-            "wipe_mean_caps": wipe["mean_caps"],
-            "wipe_t1": wipe["t1"],
-            "wipe_t_later": wipe["t_later"],
-            "wipe_speedup": wipe["speedup"],
-            "mem_gain_steps": mem_gain_steps,
-            "mem_gain_s": mem_gain_s,
-            "comp_gain": comp_gain,
-        }
-        rows.append(row)
+        for map_id in map_list:
+            env = build_env(tmp_cfg, map_id, args.score_limit, args.max_steps)
+            if policy is None:
+                policy = load_policy(pol_path, env.obs_size)
+                dt_step = 1.0 / (policy.cfg.simulation.physics.tick_hz / policy.cfg.environment.episode.action_repeat)
+                kind = policy.cfg.train.model.kind
+                hid = policy.cfg.train.model.hidden
+                print(f"{name} ({kind}-{hid}, step={policy.meta.get('env_steps', 0):,})  [median steps, paired wipe-keep]")
+                print("-" * 124)
+
+            keep = evaluate_mode(policy, env, args.episodes, sl, args.greedy, wipe_on_cap=False, seed=args.seed)
+            wipe = (evaluate_mode(policy, env, args.episodes, sl, args.greedy, wipe_on_cap=True, seed=args.seed)
+                    if policy.recurrent else keep)
+
+            # Paired median gain on T2..Tk where BOTH keep and wipe completed that exact lap (no survivorship bias)
+            if sl > 1:
+                kt = keep["cap_times"][:, 1:]
+                wt = wipe["cap_times"][:, 1:]
+                both = np.isfinite(kt) & np.isfinite(wt)
+                paired_diffs = (wt - kt)[both]
+                paired_gain_med = float(np.median(paired_diffs)) if len(paired_diffs) else float("nan")
+                paired_n = int(both.sum())
+            else:
+                paired_gain_med, paired_n = float("nan"), 0
+
+            paired_gain_s = paired_gain_med * dt_step
+            comp_gain = keep["completion"] - wipe["completion"]
+            total_gain = wipe["total_med"] - keep["total_med"]  # capped at max_steps
+
+            if laps_csv_path is not None:
+                for mode_name, res in (("keep", keep), ("wipe", wipe) if policy.recurrent else ()):
+                    for e in range(args.episodes):
+                        lr = {
+                            "policy": name,
+                            "kind": kind,
+                            "hidden": hid,
+                            "map": map_id,
+                            "mode": mode_name,
+                            "episode": e,
+                            "caps": int(res["caps"][e]),
+                            "completed": int(res["caps"][e] >= sl),
+                        }
+                        for k in range(sl):
+                            v = res["cap_times"][e, k]
+                            lr[f"T{k+1}"] = float(v) if np.isfinite(v) else ""
+                        lap_rows.append(lr)
+
+            short = Path(map_id).name
+            laps_str = " ".join(f"T{i+1}={v:5.0f}" if np.isfinite(v) else f"T{i+1}=  nan" for i, v in enumerate(keep["laps_med"]))
+            print(f"  {short:22s} | comp={keep['completion']:.2f} (w={wipe['completion']:.2f}, d={comp_gain:+.2f}) "
+                  f"| {laps_str} ({keep['speedup']:.2f}x) | pair={paired_gain_med:+5.1f} ({paired_gain_s:+.2f}s, n={paired_n})")
+
+            row = {
+                "policy": name,
+                "kind": kind,
+                "hidden": hid,
+                "env_steps": policy.meta.get("env_steps", 0),
+                "map": map_id,
+                "episodes": args.episodes,
+                "greedy": args.greedy,
+                "keep_comp": keep["completion"],
+                "wipe_comp": wipe["completion"],
+                "comp_gain": comp_gain,
+                "keep_mean_caps": keep["mean_caps"],
+                "wipe_mean_caps": wipe["mean_caps"],
+                **{f"keep_T{i+1}_med": keep["laps_med"][i] for i in range(sl)},
+                **{f"wipe_T{i+1}_med": wipe["laps_med"][i] for i in range(sl)},
+                "keep_t_later_med": keep["t_later_med"],
+                "wipe_t_later_med": wipe["t_later_med"],
+                "keep_speedup": keep["speedup"],
+                "wipe_speedup": wipe["speedup"],
+                "paired_gain_med_steps": paired_gain_med,
+                "paired_gain_med_s": paired_gain_s,
+                "paired_n": paired_n,
+                "keep_total_med": keep["total_med"],
+                "wipe_total_med": wipe["total_med"],
+                "total_gain_steps": total_gain,
+            }
+            pol_rows.append(row)
+            rows.append(row)
+
+        elapsed = time.perf_counter() - t0
+        if len(pol_rows) > 1:
+            skip = {"policy", "kind", "hidden", "env_steps", "map", "episodes", "greedy", "paired_n"}
+            avg_keys = [k for k in pol_rows[0] if k not in skip]
+            avg = {
+                "policy": name,
+                "kind": kind,
+                "hidden": hid,
+                "env_steps": policy.meta.get("env_steps", 0),
+                "map": "AVERAGE",
+                "episodes": args.episodes,
+                "greedy": args.greedy,
+                "paired_n": sum(r["paired_n"] for r in pol_rows),
+                **{k: _nanmean([r[k] for r in pol_rows]) for k in avg_keys},
+            }
+            rows.append(avg)
+            laps_avg = " ".join(
+                f"T{i+1}={avg[f'keep_T{i+1}_med']:5.0f}" if np.isfinite(avg[f'keep_T{i+1}_med']) else f"T{i+1}=  nan"
+                for i in range(sl)
+            )
+            print("-" * 124)
+            print(f"  {'AVERAGE (' + str(len(pol_rows)) + ' maps)':22s} | comp={avg['keep_comp']:.2f} (w={avg['wipe_comp']:.2f}, d={avg['comp_gain']:+.2f}) "
+                  f"| {laps_avg} ({avg['keep_speedup']:.2f}x) | pair={avg['paired_gain_med_steps']:+5.1f} ({avg['paired_gain_med_s']:+.2f}s, n={avg['paired_n']})  [{elapsed:.1f}s]")
+        else:
+            print(f"  [{elapsed:.1f}s]")
+        print()
 
     if args.csv and rows:
         out = Path(args.csv)
+        out.parent.mkdir(parents=True, exist_ok=True)
         write_header = not out.exists()
         with open(out, "a", newline="", encoding="utf-8") as f:
             w = csv.DictWriter(f, fieldnames=list(rows[0].keys()))
             if write_header:
                 w.writeheader()
             w.writerows(rows)
-        print(f"Appended {len(rows)} row(s) to {out}")
+        print(f"Saved summary CSV ({len(rows)} rows) -> {out}")
+
+    if laps_csv_path and lap_rows:
+        lout = Path(laps_csv_path)
+        lout.parent.mkdir(parents=True, exist_ok=True)
+        write_header = not lout.exists()
+        with open(lout, "a", newline="", encoding="utf-8") as f:
+            w = csv.DictWriter(f, fieldnames=list(lap_rows[0].keys()))
+            if write_header:
+                w.writeheader()
+            w.writerows(lap_rows)
+        print(f"Saved raw per-episode laps CSV ({len(lap_rows)} rows) -> {lout}")
 
 
 if __name__ == "__main__":

@@ -9,7 +9,7 @@ environment:
 
 train:
   ppo:
-    total_timesteps: 60_000_000
+    total_timesteps: 80_000_000
     num_steps: 256
     num_minibatches: 16
     gamma: 0.997
