@@ -229,3 +229,6 @@ scratch/
 # Training runs (TensorBoard logs, checkpoints, plots)
 runs/
 media/maps/
+configs/experiments/
+configs/curricula/
+todo.md
