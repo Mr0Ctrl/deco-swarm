@@ -1,0 +1,11 @@
+# Phase 2 first task: 1 Red agent, fetch the Blue flag and bring it home.
+environment:
+  episode:
+    team_size: 1 # N = 2 (red_0 plays; blue_0 becomes passive in 2.2.1)
+    max_steps: 600 # 60 s at 10 Hz, enough for ~5 round trips on ctf_open
+    score_limit: 1 # one capture ends the episode -> success
+    opponents: none # 1v0
+
+train:
+  model:
+    kind: mlp
