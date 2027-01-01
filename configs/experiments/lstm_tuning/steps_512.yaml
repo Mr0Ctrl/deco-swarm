@@ -17,3 +17,5 @@ train:
   model:
     kind: lstm
     hidden: 256
+  log:
+    updates_per_chunk: 25 # 512 x 512 x 25 = 6.55M steps/chunk (matches base & steps_128)
