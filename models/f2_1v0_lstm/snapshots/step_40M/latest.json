@@ -1,0 +1,192 @@
+{
+  "update": 310,
+  "env_steps": 40632320,
+  "sim_contract": "v2",
+  "git_commit": "ce3828e9753a1dbd5da1d4cb928f5296c63dc3f5",
+  "git_dirty": true,
+  "saved_at": "2026-12-30T14:01:45",
+  "exp": "comparison/f2_1v0_lstm",
+  "map": "stage4_deadends/s401_false_doors",
+  "seed": 1,
+  "curriculum": {
+    "stages": [
+      {
+        "name": "open",
+        "train": [
+          "ctf_open"
+        ],
+        "eval": []
+      },
+      {
+        "name": "single_obstacle",
+        "train": [
+          "stage1_single/s101_center_box",
+          "stage1_single/s102_center_wall",
+          "stage1_single/s103_diag_monolith",
+          "stage1_single/s104_wide_barrier"
+        ],
+        "eval": [
+          "stage1_single/s105_eval_diamond"
+        ]
+      },
+      {
+        "name": "multi_obstacle",
+        "train": [
+          "stage2_multi/s201_chevron_field",
+          "stage2_multi/s202_diag_islands",
+          "stage2_multi/s203_three_lanes",
+          "stage2_multi/s204_twin_blocks",
+          "ctf_pillars"
+        ],
+        "eval": [
+          "stage2_multi/s205_eval_scatter"
+        ]
+      },
+      {
+        "name": "corridors",
+        "train": [
+          "stage3_corridors/s301_diag_crossroads",
+          "stage3_corridors/s302_dashes",
+          "stage3_corridors/s303_fortress_loops",
+          "stage3_corridors/s304_switchback"
+        ],
+        "eval": [
+          "stage3_corridors/s305_eval_narow_lanes"
+        ]
+      },
+      {
+        "name": "dead_ends",
+        "train": [
+          "stage4_deadends/s401_false_doors",
+          "stage4_deadends/s402_alcove_lanes",
+          "stage4_deadends/s403_air_pockets",
+          "stage4_deadends/s404_comb_maze"
+        ],
+        "eval": [
+          "stage4_deadends/s405_eval_labyrinth"
+        ]
+      },
+      {
+        "name": "procedural",
+        "train": [
+          "procedural"
+        ],
+        "eval": [
+          "stage5_dynamic/s501_twin_gates",
+          "stage5_dynamic/s502_sliding_doors"
+        ]
+      }
+    ],
+    "advance_at": 0.9,
+    "replay": 0.25,
+    "min_episodes": 500,
+    "eval_envs": 64,
+    "max_chunks_per_stage": 10
+  },
+  "stage": 4,
+  "stage_chunks": 8,
+  "config": {
+    "agent": {
+      "body": {
+        "radius_m": 0.5,
+        "linear_speed_mps": 9.0,
+        "angular_speed_dps": 200.0
+      },
+      "perception": {
+        "ray_count": 90,
+        "fov_deg": 120.0,
+        "max_range_m": 10.0
+      },
+      "tagger": {
+        "enabled": true,
+        "range_m": 8.0,
+        "cooldown_s": 0.8,
+        "hits_to_tag": 1,
+        "carrier_can_fire": true
+      }
+    },
+    "environment": {
+      "episode": {
+        "max_steps": 1200,
+        "action_repeat": 6,
+        "team_size": 1,
+        "score_limit": 4,
+        "opponents": "none",
+        "random_spawn_heading": true
+      },
+      "rules": {
+        "requires_own_flag_at_home": true,
+        "flag_auto_return_s": 15.0,
+        "respawn_s": 2.5
+      },
+      "rewards": {
+        "capture_reward": 10.0,
+        "win_reward": 20.0,
+        "pickup_reward": 1.0,
+        "return_reward": 1.0,
+        "tag_reward": 0.5,
+        "carrier_tag_bonus": 1.0,
+        "collision_penalty": -0.02,
+        "progress_weight": 0.0
+      },
+      "procedural": {
+        "width_m": 60.0,
+        "height_m": 40.0,
+        "cell_m": 5.0,
+        "min_walls": 10,
+        "max_walls": 28,
+        "tries": 4,
+        "random_home": true
+      }
+    },
+    "simulation": {
+      "physics": {
+        "tick_hz": 60.0,
+        "collision_iterations": 2,
+        "max_segments": 64,
+        "max_team_size": 5,
+        "max_moving_walls": 8,
+        "max_wall_speed_mps": 3.0
+      }
+    },
+    "render": {
+      "screen": {
+        "width_px": 1280,
+        "height_px": 760,
+        "fps": 60,
+        "title": "DECO-SWARM v2 | 2D Capture the Flag"
+      },
+      "camera": {
+        "pixels_per_meter": 20.0,
+        "default_zoom": 0.75,
+        "min_zoom": 0.2,
+        "max_zoom": 4.0
+      }
+    },
+    "train": {
+      "ppo": {
+        "num_envs": 512,
+        "num_steps": 256,
+        "total_timesteps": 60000000,
+        "update_epochs": 4,
+        "num_minibatches": 16,
+        "lr": 0.0003,
+        "anneal_lr": true,
+        "gamma": 0.995,
+        "gae_lambda": 0.95,
+        "clip_eps": 0.2,
+        "ent_coef": 0.01,
+        "vf_coef": 0.5,
+        "max_grad_norm": 0.5
+      },
+      "model": {
+        "kind": "lstm",
+        "hidden": 256
+      },
+      "log": {
+        "updates_per_chunk": 10,
+        "snapshot_every": 10000000
+      }
+    }
+  }
+}
